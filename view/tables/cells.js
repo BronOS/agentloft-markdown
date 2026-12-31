@@ -14,6 +14,8 @@ import { formatKeys, wraps } from '../keys.js'
 import { foldKeys } from '../live/headings.js'
 import { refs } from '../live/refs.js'
 import { marked, noteMarks } from '../notes.js'
+import { pastingIn } from '../paste.js'
+import { giveUp } from '../saving.js'
 import { heard } from '../there.js'
 import { drawAgain, drawCell, tdOf } from './drawn.js'
 import { addRow, around, endOf, fromSource, mended, sameCell } from './edits.js'
@@ -124,10 +126,13 @@ const onlyChosen = EditorView.domEventHandlers({
   cut: (_, ed) => ed.state.selection.main.empty,
 })
 
+/** @param {View} view the document's */
+const undone = (view) => giveUp(view) || undo(view)
+
 /** Undo and Redo of a menu, the app's or the browser's, come without a key. They are the document's too. @param {View} view */
 const ofMenu = (view) => EditorView.domEventHandlers({
   beforeinput(e) {
-    const run = { historyUndo: undo, historyRedo: redo }[e.inputType]
+    const run = { historyUndo: undone, historyRedo: redo }[e.inputType]
     if (run === undefined) return false
     // The browser has something of its own to undo in the cell, which is not what the document did.
     e.preventDefault()
@@ -444,6 +449,7 @@ class Cells {
           EditorView.lineWrapping,
           onlyChosen,
           ofMenu(this.view),
+          pastingIn(this.view, () => this.now),
           wraps(() => ({ view: this.view, cell: this.now })),
           // The key to the table's handles.
           EditorView.contentAttributes.of({ 'aria-label': label, 'aria-keyshortcuts': mac ? 'Meta+/' : 'Control+/' }),
@@ -706,7 +712,7 @@ class Cells {
           return length === 0 || (to - from === length && doc(selectAll)())
         },
       },
-      { key: 'Mod-z', run: doc(undo), shift: doc(redo), preventDefault: true },
+      { key: 'Mod-z', run: doc(undone), shift: doc(redo), preventDefault: true },
       { key: 'Mod-y', run: doc(redo), preventDefault: true },
       { key: 'Mod-u', run: doc(undoSelection), shift: doc(redoSelection), preventDefault: true },
       { key: 'Mod-f', run: doc(openSearchPanel), preventDefault: true },

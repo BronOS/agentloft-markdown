@@ -44,7 +44,7 @@ html, body { height: 100%; }
   > .cm-scroller > .cm-content > .cm-line { padding: 0;
     padding-inline: calc(var(--before) + var(--in, 0px)) calc(var(--after) + var(--out, 0px)); }
   > .cm-scroller > .cm-content > .cm-activeLine { background: none; }
-  > .cm-scroller > .cm-cursorLayer > .cm-cursor { border-left-color: var(--al-fg); }
+  > .cm-scroller > .cm-cursorLayer > .cm-cursor, > .cm-scroller > .cm-dropCursor { border-left-color: var(--al-fg); }
 }
 #text > .cm-editor[data-mode='reading'] > .cm-scroller > .cm-cursorLayer { display: none; }
 
@@ -274,6 +274,8 @@ html, body { height: 100%; }
 #text > .cm-editor > .cm-scroller > .cm-content > .md-table :is(th, td) { cursor: text; }
 /* Wherever the hand is while it drags a row or a column. */
 :root.md-dragging, :root.md-dragging #text * { cursor: grabbing; }
+/* A picture that is dropped now goes into this one. */
+.md-into { outline: 2px solid var(--al-accent); outline-offset: -2px; }
 /* What is selected in a cell is drawn there. */
 #text > .cm-editor.md-in-table > .cm-scroller > :is(.cm-selectionLayer, .cm-cursorLayer) { display: none; }
 @keyframes md-late { from { visibility: hidden; } }

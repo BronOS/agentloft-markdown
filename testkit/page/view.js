@@ -20,7 +20,8 @@ export { AgentloftError }
  * @property {string[]} [files] the files that are there, as the document's links name them
  * @property {Record<string, string>} [pictures] base64 by path, of a `.svg` its text
  * @property {boolean} [slow] pictures come only when the test says so: `stand.give()`
- * @property {Record<string, string>} [refuses] by the name of a call, the code it is refused with
+ * @property {boolean} [slowSave] pictures are saved only when the test says so: `stand.save()`
+ * @property {Record<string, string>} [refuses] by the name of a call, the code it is refused with, and its reason after a `/`
  * @property {boolean} [old] an agentloft before 0.12.0
  */
 
@@ -45,13 +46,17 @@ const used = (name) => (heard[name] ?? []).toReversed().some((h) => h() === true
 const asked = (call, ...args) => {
   calls.push({ call, args })
   const code = given.refuses?.[call]
-  if (code !== undefined) throw new AgentloftError(/** @type {any} */ (code), `${call}: refused by the test`)
+  if (code === undefined) return
+  const [what = '', reason] = code.split('/')
+  throw new AgentloftError(/** @type {any} */ (what), `${call}: refused by the test`, reason ? { reason } : {})
 }
 /** @param {string} path */
 const none = (path) => new AgentloftError('failed', `${path} is not there`, { reason: 'notFound' })
 
 /** The pictures that wait. @type {(() => void)[]} */
 const waiting = []
+/** And those that are being saved. @type {(() => void)[]} */
+const saves = []
 
 /** @type {string | null} */
 let edited = null
@@ -99,6 +104,7 @@ const file = {
     if (!/^https?:/.test(path) && !given.files?.includes(path)) throw none(path)
   },
   async savePicture(bytes, name) {
+    if (given.slowSave) await new Promise((r) => saves.push(() => r(undefined)))
     asked('savePicture', [...bytes], name)
     return `images/pasted-${++saved}.png`
   },
@@ -214,6 +220,10 @@ const stand = {
   hold: () => { given.slow = true },
   /** The pictures asked for until now come. Answers how many. */
   give: () => waiting.splice(0).map((go) => go()).length,
+  /** The pictures that came to be saved until now are. Answers how many. */
+  save: () => saves.splice(0).map((go) => go()).length,
+  /** What is refused from now on. @param {Record<string, string>} refuses */
+  refuse: (refuses) => { given.refuses = refuses },
   /** agentloft's key for bold; whether the page used it. */
   bold: () => used('bold'),
 }

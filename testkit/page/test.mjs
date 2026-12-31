@@ -121,12 +121,32 @@ class Doc {
   }
   type = (text) => this.page.keyboard.type(text)
 
-  /** Pastes as a browser does: by kind (`text/plain`, `text/html`), into what has the keys. */
-  paste = (kinds) => this.page.evaluate((all) => {
+  /** Pastes as a browser does: by kind (`text/plain`, `text/html`) and files (`{ name, type, base64 }`), into what has the keys. */
+  paste = (kinds, files = []) => this.page.evaluate(([all, some]) => {
     const data = new DataTransfer()
     for (const [kind, words] of Object.entries(all)) data.setData(kind, words)
+    for (const { name, type, base64 } of some) {
+      data.items.add(new File([Uint8Array.from(atob(base64), (c) => c.charCodeAt(0))], name, { type }))
+    }
     document.activeElement?.dispatchEvent(new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true }))
-  }, kinds)
+  }, [kinds, files])
+
+  /** Files are held over a place on the screen, and dropped there when they may be, unless `letGo` is false. Answers whether they were. */
+  drop = ({ x, y }, files, letGo = true) => this.page.evaluate(([at, some, go]) => {
+    const data = new DataTransfer()
+    for (const { name, type, base64 } of some) {
+      data.items.add(new File([Uint8Array.from(atob(base64), (c) => c.charCodeAt(0))], name, { type }))
+    }
+    // Of a drag that a script makes no browser keeps what the page says.
+    Object.defineProperty(data, 'dropEffect', { value: 'none', writable: true })
+    const tell = (type) => {
+      const how = { dataTransfer: data, clientX: at.x, clientY: at.y, bubbles: true, cancelable: true }
+      return !document.elementFromPoint(at.x, at.y)?.dispatchEvent(new DragEvent(type, how))
+    }
+    tell('dragenter')
+    // agentloft's module holds back what no page takes, and says `none`.
+    return tell('dragover') && data.dropEffect !== 'none' && go && tell('drop')
+  }, [{ x, y }, files, letGo])
 
   /** Presses one of the switch's buttons: Live, Source, Reading. */
   async mode(name) {

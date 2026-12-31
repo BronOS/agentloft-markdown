@@ -30,6 +30,8 @@ in `docs/plans/`. It needs agentloft 0.12.0.
 - `view/format.js`: bold, italic, struck, code and links on what is selected, as plain functions, and `press`, which does it in an editor
   (`bar.js`: the bar, `keys.js`: the keys, both for the text and for cells). `lists.js`: items in and out, and where a list ends.
   `insert.js`: the menu of `/`.
+- `view/paste.js`: what is pasted: cells of a sheet or a page as a table, an address over words as a link, only text into a cell.
+  `saving.js`: pictures that are pasted or dropped, saved by agentloft first and linked then.
 - `view/outline.js`: the outline, a menu of the headings. `menu.js` has the keys of a menu, and the small one beside a word.
 - `backend/main.ts`: nothing to do; a plugin must have one.
 - `test/*.test.mjs`: plain functions, in Node (`testkit/node.mjs` lets a module of `view/` that imports the SDK's editor run there, and
@@ -71,6 +73,12 @@ daemon built.
 - A document may come from anybody. `meaningOf` in `view/links.js` alone decides what an address means, and its table is
   `test/links.test.mjs`: what it does not know is no link and stays as it is written. Words of a document reach the page only as text, and
   nothing in the page asks the web: a picture from there is a box (`test/page/pictures.mjs`).
+- What is on the clipboard may come from anybody too: its HTML is read by `DOMParser` alone, never put into the page, and only words
+  leave it (`test/page/paste.mjs`). What is not plainly a table of cells goes in as plain text, and ⌘⇧V always does.
+- A picture is in the text only once it is saved, at the place where it was pasted, wherever that is by then. An undo before that takes it
+  back. In a test on a real window nobody looks into it before agentloft's question is there: WebKit counts that as an act of the person's.
+- A mark or a list is changed only in a way that the parser reads as it was meant (`does` in `view/format.js`): random texts and lists in
+  `test/keys.test.mjs` try it.
 - `view.file.openLink` is called right in the handler of the person's act, once an act. A link's title is its real address.
 - Reading changes nothing but a box that the person ticks: one named exception (`ticked`) in the guard of `modes.js`. A read-only file never
   changes.
