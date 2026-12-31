@@ -146,8 +146,10 @@ function inCell(was, state, changes, spot, mapped, table) {
     const [x, y] = [inOld(spot.from), inOld(spot.to)]
     if (cell.text === one.text) return { from: one.from + x, to: one.from + y }
     const inside = mapped.from >= one.from && mapped.to <= one.to
-    if (inside && x < y && was.sliceDoc(spot.from, spot.to) === state.sliceDoc(mapped.from, mapped.to)) return { from: mapped.from, to: mapped.to }
-    const pos = one.from + (inside ? inWords(cell.text, y, one.text, mapped.to - one.from, isOther(changes, cell.from, cell.to)) : one.text.length)
+    const same = x < y && was.sliceDoc(spot.from, spot.to) === state.sliceDoc(mapped.from, mapped.to)
+    if (inside && same) return { from: mapped.from, to: mapped.to }
+    const other = isOther(changes, cell.from, cell.to)
+    const pos = one.from + (inside ? inWords(cell.text, y, one.text, mapped.to - one.from, other) : one.text.length)
     return { from: pos, to: pos }
   }
   return null

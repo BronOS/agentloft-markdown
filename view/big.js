@@ -18,9 +18,9 @@ const FRONT = /^[ \t>]*(?:(?:[-+*]|\d{1,9}[.)])[ \t>]+)*/
 const LEAD = /^[ \t>]*/
 /** What begins right below a table without an empty line, and ends it. Any other words there are a row, with a pipe or without one. */
 const ENDS = new RegExp(['#{1,6}(?:[ \t]|$)', '`{3,}[^`]*$', '~{3}', '[-+*][ \t]+\\S', '1[.)][ \t]+\\S', '<(?:!--|\\?|![A-Z])',
-  '</?(?:address|article|aside|base|basefont|blockquote|body|caption|center|col|colgroup|dd|details|dialog|dir|div|dl|dt|fieldset|figcaption'
-    + '|figure|footer|form|frame|frameset|h[1-6]|head|header|hr|html|iframe|legend|li|link|main|menu|menuitem|nav|noframes|ol|optgroup|option'
-    + '|p|param|section|source|summary|table|tbody|td|tfoot|th|thead|title|tr|track|ul)(?:[ \t]|/?>|$)',
+  '</?(?:address|article|aside|base|basefont|blockquote|body|caption|center|col|colgroup|dd|details|dialog|dir|div|dl|dt|fieldset'
+    + '|figcaption|figure|footer|form|frame|frameset|h[1-6]|head|header|hr|html|iframe|legend|li|link|main|menu|menuitem|nav|noframes|ol|optgroup'
+    + '|option|p|param|section|source|summary|table|tbody|td|tfoot|th|thead|title|tr|track|ul)(?:[ \t]|/?>|$)',
   '<(?:script|pre|style|textarea)(?:[ \t>]|$)'].map((x) => `^${x}`).join('|'), 'i')
 
 /** The cells of a row, as the parser counts them. @param {string} row */

@@ -245,9 +245,10 @@ export class Handles {
    * @param {(state: View['state'], table: Table) => Change[]} edit
    * @param {(table: Table, seat: At) => At | null} to `seat` is the cell that one is in now; null when there is no table after it
    * @param {string} event
-   * @param {{ kind?: Kind, same?: boolean, goes?: { from: number, to: number }, all?: boolean }} [how] `kind`: what is changed, and the caret's own cell
-   *   counts when it is in it; `same`: it is the same cell at another place, and the caret stays in its words; `goes`: the row or
-   *   the column that goes to another place, or away when that is the same one, and the notes on it with it; `all`: the table goes away
+   * @param {{ kind?: Kind, same?: boolean, goes?: { from: number, to: number }, all?: boolean }} [how] `kind`: what is changed, and the
+   *   caret's own cell counts when it is in it; `same`: it is the same cell at another place, and the caret stays in its words; `goes`:
+   *   the row or the column that goes to another place, or away when that is the same one, and the notes on it with it; `all`: the table
+   *   goes away
    * @returns {boolean} whether there was something to change
    */
   act(edit, to, event, { kind, same = false, goes: order, all = false } = {}) {

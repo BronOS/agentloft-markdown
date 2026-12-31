@@ -35,7 +35,8 @@ function refOn(doc, from, text) {
   const found = (before, id, url, end) => {
     // `[^1]:` is a note at the foot of the page, whatever its first word is.
     if (idOf(id) === '' || id.startsWith('^')) return null
-    return { ref: { id: idOf(id), at: from + before.length }, url: url === undefined ? null : { text: url, from: end - url.length, to: end, bare: false } }
+    const address = url === undefined ? null : { text: url, from: end - url.length, to: end, bare: false }
+    return { ref: { id: idOf(id), at: from + before.length }, url: address }
   }
   const one = REF.exec(text)
   if (one !== null) return found(one[1] ?? '', one[2] ?? '', one[3], from + one[0].length)

@@ -60,8 +60,9 @@ export function linksAt(state, { from, to, c }, links, apart = false) {
   if (apart) return onLines(state, from, to, links, true)
   const [inFront, behind] = [tableAt(state, from), tableAt(state, to)]
   // Also where a table is shown as it is written a row gets the cell that it lacks.
-  const place = placeAt(state, from)
-    ?? (c === undefined || inFront === null ? null : { table: inFront, r: Math.max(0, inFront.rows.findLastIndex((x) => x.start <= from)), c })
+  const short = c === undefined || inFront === null ? null
+    : { table: inFront, r: Math.max(0, inFront.rows.findLastIndex((x) => x.start <= from)), c }
+  const place = placeAt(state, from) ?? short
   // Selected from its start to its end or further it goes, as other text does. The caret at its start is in its first cell.
   const all = from < to && inFront !== null && from <= inFront.from && to >= inFront.to
   // Where a table is selected in part nothing goes: the picture comes into the cell where that ends.
@@ -89,7 +90,8 @@ export function linksAt(state, { from, to, c }, links, apart = false) {
     const [before, after] = [state.sliceDoc(from - 1, from), state.sliceDoc(to, to + 1)]
     const room = /\S/.test(before) ? ' ' : ''
     const insert = `${room}${links.join(' ')}`
-    return { changes: [{ from, to, insert: insert + (/\S/.test(after) ? ' ' : '') }], start: from + room.length, caret: from + insert.length }
+    const changes = [{ from, to, insert: insert + (/\S/.test(after) ? ' ' : '') }]
+    return { changes, start: from + room.length, caret: from + insert.length }
   }
   // Right below a table a line would be a row of it.
   const line = state.doc.lineAt(from)

@@ -105,7 +105,8 @@ export function carriedBy(tr) {
   if (had !== undefined) return had
   const move = tr.annotation(moving)
   const way = tr.effects.find((e) => e.is(back))
-  const carry = move !== undefined ? carryOf(tr.startState, tr.state, move) : way === undefined ? null : /** @type {Way} */ (way.value).carry
+  const undone = way === undefined ? null : /** @type {Way} */ (way.value).carry
+  const carry = move === undefined ? undone : carryOf(tr.startState, tr.state, move)
   known.set(tr, carry)
   return carry
 }
@@ -193,8 +194,9 @@ export function carrying(file) {
           }
           // Those that were there before what is undone stand where they stood, if their words do.
           for (const e of tr.effects) {
-            if (!e.is(back)) continue
-            for (const { id, from, to, text } of /** @type {Way} */ (e.value).notes) if (state.sliceDoc(from, to) === text) places.set(id, { from, to })
+            for (const { id, from, to, text } of e.is(back) ? /** @type {Way} */ (e.value).notes : []) {
+              if (state.sliceDoc(from, to) === text) places.set(id, { from, to })
+            }
           }
           if (places.size === 0) continue
           // Not while the editor is in the middle of an update, and before anybody sees it.
