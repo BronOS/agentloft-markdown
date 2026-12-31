@@ -57,14 +57,18 @@ export function setText(el, value) {
   if (has) el.setSelectionRange(Math.min(from ?? 0, value.length), Math.min(to ?? 0, value.length))
 }
 
+/** Several lines as one, with a space for each break and what is around it. @param {string} s */
+const inOne = (s) => s.split(/[\n\r]/).map((l, n, { length }) => (n === 0 ? l.trimEnd() : n < length - 1 ? l.trim() : l.trimStart()))
+  .filter((l, n, { length }) => l !== '' || n === 0 || n === length - 1).join(' ')
+
 /** @param {RowView} view @returns {Field} */
 function text(view) {
   const el = make('textarea', 'md-vl', { ...LETTERS, rows: '1', placeholder: 'Empty', 'data-part': 'value' })
   onTyping(el, () => {
     // One line: what is pasted with several becomes one.
     if (/[\n\r]/.test(el.value)) {
-      const at = el.value.slice(0, el.selectionStart).replace(/\s*[\n\r]\s*/g, ' ').length
-      setText(el, el.value.replace(/\s*[\n\r]\s*/g, ' '))
+      const at = inOne(el.value.slice(0, el.selectionStart)).length
+      setText(el, inOne(el.value))
       el.setSelectionRange(at, at)
     }
     const { quote, was, loose } = view.part.turn
@@ -99,10 +103,20 @@ function number(view) {
 /** @param {RowView} view @returns {Field} */
 function checkbox(view) {
   const el = make('input', '', { type: 'checkbox', tabindex: view.fixed ? '-1' : '0', 'data-part': 'value' })
+  /** From the press on: another program may tick it before the hand is up, and the click would say the opposite of what was meant. */
+  /** @type {import('./part.js').Seen | null} */
+  let seen = null
   if (view.fixed) {
     el.setAttribute('aria-disabled', 'true')
     el.addEventListener('click', (e) => e.preventDefault())
-  } else el.addEventListener('change', () => view.set(String(el.checked)))
+  } else {
+    for (const way of ['pointerdown', 'keydown']) el.addEventListener(way, () => { seen = view.part.seen(view) })
+    el.addEventListener('change', () => {
+      if (seen === null || view.part.holds(seen)) view.set(String(el.checked))
+      else view.part.stale(view)
+      seen = null
+    })
+  }
   return {
     dom: make('div', 'md-vl md-tickbox', {}, el),
     el,

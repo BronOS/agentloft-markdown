@@ -13,23 +13,33 @@ const WAIT = 400
 const LATE = 5000
 
 const began = performance.now()
-/** @type {Promise<boolean | null>} */
-const asked = page.request({ q: 'folded' }, { timeoutMs: LATE }).then(
+/** @returns {Promise<boolean | null>} null when nobody answers */
+const ask = () => page.request({ q: 'folded' }, { timeoutMs: LATE }).then(
   (answer) => /** @type {any} */ (answer)?.folded === true,
   () => null,
 )
+/** Before there is a text, for a backend that has to start first. */
+const asked = ask()
 
 /**
  * What to show this text with; null without properties.
  * @param {string} text of the file @param {boolean | null} known what this pane showed before @returns {Promise<boolean | null>}
  */
 export async function hidden(text, known) {
-  if (known !== null || !/^---[ \t]*\r?\n[^\r\n]/.test(text)) return known
+  if (known !== null || !/^---[ \t]*\r?\n/.test(text)) return known
   const left = Math.max(0, WAIT - (performance.now() - began))
   /** @type {Promise<null>} */
   const over = new Promise((done) => setTimeout(() => done(null), left))
-  return (await Promise.race([asked, over])) ?? false
+  // Once more: they may have been folded in another file while this one came. The first answer is for when the second is late.
+  const now = ask()
+  return (await Promise.race([now, over])) ?? (await Promise.race([asked, Promise.resolve(null)])) ?? false
 }
 
 /** From now on every file that opens is so. @param {boolean} folded */
-export const remember = (folded) => void page.post({ folded }).catch(() => {})
+export const remember = async (folded) => {
+  try {
+    await page.post({ folded })
+  } catch {
+    // This file is folded all the same, and the next one opens as before.
+  }
+}

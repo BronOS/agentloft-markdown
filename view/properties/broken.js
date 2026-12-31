@@ -50,7 +50,7 @@ export class Broken {
   write() {
     const { part, read } = this
     const { view } = part
-    if (read === null) return
+    if (read === null || !part.isNow()) return
     const [was, now] = [part.is.text.slice(read.inner.from, read.inner.to), this.el.value]
     const most = Math.min(was.length, now.length)
     let a = 0

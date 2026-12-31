@@ -2,7 +2,7 @@
 // `part.js`, after each change of the document.
 
 import * as sdk from '/sdk/1/editor.js'
-import { endIn } from '../live/lines.js'
+import { closingIn, endIn, hidesProperties } from '../live/lines.js'
 import { placed } from '../live/placed.js'
 import { canType } from '../tables/found.js'
 import { draft, setDraft } from './draft.js'
@@ -88,14 +88,31 @@ const dashes = EditorState.transactionExtender.of((tr) => {
   if (line.text !== '---' || tr.startState.doc.line(1).text === '---' || tr.newSelection.main.head !== line.to) return null
   if (tr.startState.field(props).end > 0) return null
   // With them the lines below may be properties again.
-  for (let n = 2; n <= Math.min(tr.newDoc.lines, 200); n++) {
-    if (!/^---[ \t]*$/.test(tr.newDoc.line(n).text)) continue
-    const { rows, wrong } = read(tr.newDoc.sliceString(0, tr.newDoc.line(n).to))
-    if (wrong === null && rows.length > 0) return null
-    break
-  }
-  return { effects: setDraft.of('dash') }
+  return areRows(tr.newDoc) ? null : { effects: setDraft.of('dash') }
 })
+
+/** Whether a text that begins with three dashes has properties there, however long. @param {State['doc']} doc */
+function areRows(doc) {
+  const end = closingIn(doc)
+  if (end === 0) return false
+  const { rows, wrong } = read(doc.sliceString(0, end))
+  return wrong === null && rows.length > 0
+}
+
+/**
+ * While the first property is being named another program may write some:
+ * then the new one is one more of them, and never a second block.
+ */
+const joined = EditorState.transactionExtender.of((tr) => {
+  if (!tr.docChanged || tr.annotation(Transaction.addToHistory) !== false || tr.startState.field(draft, false) !== 'dash') return null
+  const { newDoc } = tr
+  if (endIn(newDoc) > 0 && areRows(newDoc)) return { effects: setDraft.of('add') }
+  // It cannot be read. The name that is typed goes, and the page says so.
+  return hides(newDoc) && !hides(tr.startState.doc) ? { effects: setDraft.of(null) } : null
+})
+/** @param {State['doc']} doc */
+const hides = (doc) =>
+  hidesProperties(doc) || (endIn(doc) > 0 && !areRows(doc) && /\n[^\s#:-][^\n:]*:/.test(doc.sliceString(0, endIn(doc))))
 
 /**
  * Whether what is there after a replacement has the same rows, each still one that is read.
@@ -177,6 +194,7 @@ export const drawnProperties = [
     return now !== null && to <= now.end && (from > 0 || to < now.end) ? { class: 'md-in-props' } : {}
   }),
   dashes,
+  joined,
   whole,
   keeper,
   EditorView.updateListener.of((u) => {

@@ -236,8 +236,7 @@ export function escape(part) {
     if (!part.turn.typed) return true
   }
   if (part.turn.view === view && part.turn.typed) {
-    // All that was typed since the field got the keys is one step.
-    undo(part.view)
+    part.putBack(view)
     return true
   }
   return out()

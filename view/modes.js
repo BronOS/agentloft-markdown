@@ -75,8 +75,7 @@ const locked = ViewPlugin.define((view) => {
 /** The modes as an extension of the editor. @param {Mode} mode the first one @param {import('/sdk/1/view.js').OpenFile} file */
 export const modes = (mode, file) => [
   EditorView.lineWrapping, standardLists, theFile.of(file), locked, placing, brackets, notes, draft, props, folded, refs, known,
-  pictures, pasting,
-  savedPictures, lastFormat, looks, textPairs, ticks.of(!file.readOnly), box.of(only(mode)),
+  pictures, pasting, savedPictures, lastFormat, looks, textPairs, ticks.of(!file.readOnly), box.of(only(mode)),
 ]
 
 /**
@@ -86,6 +85,8 @@ export const modes = (mode, file) => [
  */
 export function showAs(view, mode) {
   if (modeOf(view.state) === mode) return
+  // What is typed in the properties and not in the text yet is decided now, as when the keys leave them.
+  partOf(view)?.finish()
   const { scrollTop } = view.scrollDOM
   const { top, bottom } = view.scrollDOM.getBoundingClientRect()
   const caret = view.state.selection.main.head

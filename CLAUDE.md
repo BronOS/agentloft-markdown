@@ -33,7 +33,7 @@ in `docs/plans/completed/`. It needs agentloft 0.12.0.
   row, as plain functions: changes out, no page. What it is not sure of is `raw` (shown as it is written, never rewritten) or `broken` (the
   notice and the text). `state.js` is what the editor knows of them, `part.js` what one sees, with `row.js` (a row), `fields.js` (a field of
   each type), `choose.js` (the icon's menu), `drag.js`, `new.js` (a row that has no name yet), `broken.js` and `keys.js`. `drawn.js` hangs
-  it into the editor and keeps typing beside it from breaking it, `draft.js` is the `---` that somebody just typed, `say.js` has what is
+  it into the editor and keeps typing beside it from breaking it, `check.js` says whether an act leaves the other properties alone, `draft.js` is the `---` that somebody just typed, `say.js` has what is
   told, and `fold.js` whether they open folded.
 - `view/links.js`: what an address means, `follow.js`: a click or a key opens it, `there.js`: which files on the screen are there,
   `pictures.js`: pictures, loaded and given back.
@@ -84,6 +84,11 @@ daemon built.
   random acts on random rows, and each line that the act is not about has to be the same, line end included. A text that YAML would read as
   another type is written in quotes. The fields' text is never the truth: each is drawn anew from the document after every change, but for
   the one that is typed in, and what does not fit there (a number that is none) stays out of the file and is told of.
+- **Other programs write to the file at any moment, also between a press and its click.** Every write to a row goes through `Part.edit`: it
+  finds the row in the text of now and does nothing when it is gone, and `check.js` refuses what would make another property say something
+  else. A row is the same one by its name; one that another program renamed is a new row, which gets nothing of what was typed. What began
+  earlier (a menu, a press) holds what it saw (`Part.seen`) and asks before it acts. What was typed and has no row any more is said.
+- There is one block. What may be one and is not drawn (`hidesProperties` in `view/live/lines.js`) gets no other above it.
 - The block of the properties is one element for as long as they are there: were it drawn anew, the field would lose the keys. A selection
   in a field is the document's too, so that undo, find and a note know the place.
 - What the backend remembers never keeps a file from opening: `fold.js` waits a short while for it, only in a file with properties, and what

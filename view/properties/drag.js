@@ -54,8 +54,8 @@ export function drag(part, view, press, begun) {
   const end = (go) => {
     ends.abort()
     esc?.dispose()
-    if (!on) return
     part.dragged = null
+    if (!on) return
     document.documentElement.classList.remove('md-dragging')
     box.removeAttribute('data-drop')
     row.classList.remove('md-up')
@@ -66,6 +66,8 @@ export function drag(part, view, press, begun) {
     row.animate([{ translate: `0 ${was - row.getBoundingClientRect().top}px` }, { translate: '0 0' }],
         { duration: 140, easing: 'ease-out' })
   }
+  // From the press on: where it goes is counted among the rows of now.
+  part.dragged = () => end(false)
   icon.setPointerCapture(id)
   icon.addEventListener('pointermove', (e) => {
     if (e.pointerId !== id) return
@@ -77,7 +79,6 @@ export function drag(part, view, press, begun) {
       on = true
       begun()
       unpop()
-      part.dragged = () => end(false)
       row.classList.add('md-up')
       document.documentElement.classList.add('md-dragging')
       // Else the key would close the overlay that the file is in.

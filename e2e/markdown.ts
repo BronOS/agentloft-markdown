@@ -48,6 +48,8 @@ export class Loft {
       folder,
       /** What is on the disk. */
       disk: (path: string) => readFileSync(join(folder, path), 'utf8'),
+      /** As an agent does. */
+      write: (path: string, text: string) => writeFileSync(join(folder, path), text),
       /** Opens a file in this window and waits for its text. `keep: false` is the preview tab, which the next one takes over. */
       open: async (path: string, more: { keep?: boolean; place?: 'tab' | 'overlay' } = {}): Promise<FileInfo> => {
         const file = paneOf(await owner.call('files.open', { project: id, path, keep: true, ...more }))

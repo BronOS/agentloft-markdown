@@ -12,6 +12,14 @@ const ID = 'md-names'
 /** No higher than this, in pixels. */
 const HIGH = 262
 
+/** What is typed so far: the part may be made anew under it, when another program writes. */
+/** @type {WeakMap<import('../live/lines.js').View, string>} */
+const typed = new WeakMap()
+/** @param {import('../live/lines.js').View} view */
+export const typedName = (view) => bare(typed.get(view) ?? '')
+/** @param {import('../live/lines.js').View} view */
+export const forget = (view) => void typed.delete(view)
+
 export class New {
   /** @param {Part} part */
   constructor(part) {
@@ -20,6 +28,7 @@ export class New {
       ...LETTERS, 'data-part': 'new', placeholder: 'Name', role: 'combobox', 'aria-expanded': 'false', 'aria-controls': ID,
       'aria-autocomplete': 'list', 'aria-label': 'Name of the new property',
     })
+    this.input.value = typed.get(part.view) ?? ''
     /** @type {HTMLElement | null} */
     this.said = null
     this.dom = make('div', 'md-pr md-new', { role: 'group', 'aria-label': 'New property' },
@@ -38,12 +47,18 @@ export class New {
     part.view.scrollDOM.addEventListener('scroll', this.place, { signal, passive: true })
     addEventListener('resize', this.place, { signal })
     onTyping(this.input, () => {
+      this.keep(this.input.value)
       this.say(null)
       this.show()
     })
     // While a word is being chosen the list says nothing of it.
     this.input.addEventListener('compositionstart', () => this.hide())
     this.input.addEventListener('focus', () => this.said ?? this.show())
+  }
+
+  /** @param {string} value */
+  keep(value) {
+    typed.set(this.part.view, value)
   }
 
   destroy() {
@@ -58,12 +73,12 @@ export class New {
   /** The names that go on with what is typed, and that one itself. */
   show() {
     const own = this.value
-    const typed = own.toLowerCase()
+    const letters = own.toLowerCase()
     const have = new Set(this.part.rows.map((r) => r.row.name))
-    const known = [...KNOWN.keys()].filter((n) => !have.has(n) && n.includes(typed))
-      .toSorted((a, b) => Number(b.startsWith(typed)) - Number(a.startsWith(typed)))
+    const known = [...KNOWN.keys()].filter((n) => !have.has(n) && n.includes(letters))
+      .toSorted((a, b) => Number(b.startsWith(letters)) - Number(a.startsWith(letters)))
     const mine = own !== '' && !known.includes(own) && !have.has(own)
-    this.names = !mine ? known : known[0]?.startsWith(typed) ? [...known, own] : [own, ...known]
+    this.names = !mine ? known : known[0]?.startsWith(letters) ? [...known, own] : [own, ...known]
     if (this.names.length === 0) return this.hide()
     this.box.replaceChildren(...this.names.map((name, n) => {
       const type = mine && name === own ? undefined : KNOWN.get(name)
@@ -130,6 +145,7 @@ export class New {
   sayTaken(name) {
     this.hide()
     this.input.value = name
+    this.keep(name)
     this.say(sayLine(`There is already a “${name}” here.`, 'Go to it', () => this.part.goToName(name)))
     this.input.focus()
   }

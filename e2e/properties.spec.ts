@@ -33,6 +33,28 @@ test('what is typed in the fields is saved, a day by its parts too', async ({ pa
   await expect.poll(() => p.disk('plan.md')).toBe(typed.replaceAll('\n', '\r\n'))
 })
 
+test('an agent writes the file while a property gets its name, and another one its value', async ({ page }) => {
+  const p = await loft.project(page, { 'plan.md': PLAN })
+  await p.open('plan.md')
+  await row(page, 'status').getByLabel('Name of status').click()
+  await page.keyboard.press('End')
+  await page.keyboard.type('es')
+  // The row that was there is another one now: it gets nothing of the name, and what was typed is said.
+  const now = PLAN.replace('status: open  ', 'state: done').replace('[a, b]', '[a, b, c]')
+  p.write('plan.md', now)
+  await expect(row(page, 'state')).toBeVisible()
+  await expect(shown(page).locator('#md-toast')).toContainText('“statuses”')
+  await row(page, 'state').locator('textarea').click()
+  await page.keyboard.press('End')
+  await page.keyboard.type('!')
+  await expect.poll(() => p.disk('plan.md')).toBe(now.replace('done', 'done!'))
+  // Another value while this one is typed in: both are there.
+  p.write('plan.md', now.replace('done', 'done!').replace('HARB-214', 'HARB-7'))
+  await expect(row(page, 'ticket').getByRole('link')).toHaveText('tracker.example.com/HARB-7')
+  await page.keyboard.type('?')
+  await expect.poll(() => p.disk('plan.md')).toBe(now.replace('done', 'done!?').replace('HARB-214', 'HARB-7'))
+})
+
 test('an address in them opens as a link of the text does, and nobody is asked', async ({ page }) => {
   const p = await loft.project(page, { 'plan.md': PLAN.replace('https://tracker.example.com/HARB-214', `${loft.daemon.url}/HARB-214`) })
   await p.open('plan.md')

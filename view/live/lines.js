@@ -3,6 +3,7 @@
 
 import * as sdk from '/sdk/1/editor.js'
 import { draft } from '../properties/draft.js'
+import { read } from '../properties/yaml.js'
 import { calloutOf, Corner, isPlain, PAD, RAW, rawLine } from './blocks.js'
 
 const { countColumn } = sdk.state
@@ -70,14 +71,33 @@ export function propertiesEnd(state) {
   return end
 }
 
-/** The same for a text that is not in the editor yet. @param {State['doc']} doc */
-export function endIn(doc) {
-  if (!/^---[ \t]*$/.test(doc.line(1).text) || doc.lines < 3 || !/\S/.test(doc.line(2).text)) return 0
-  for (let n = 2; n <= Math.min(doc.lines, MOST); n++) {
+/** Where the next line of dashes ends, or 0. @param {State['doc']} doc @param {number} [most] no line after this one is looked at */
+export function closingIn(doc, most = doc.lines) {
+  for (let n = 2; n <= Math.min(doc.lines, most); n++) {
     const line = doc.line(n)
     if (/^(?:---|\.\.\.)[ \t]*$/.test(line.text)) return line.to
   }
   return 0
+}
+
+/** The same for a text that is not in the editor yet. @param {State['doc']} doc */
+export function endIn(doc) {
+  if (!/^---[ \t]*$/.test(doc.line(1).text) || doc.lines < 3) return 0
+  const end = closingIn(doc, MOST)
+  if (end === 0 || /\S/.test(doc.line(2).text)) return end
+  // A rule and an empty line begin many a text. They are properties when all up to the next rule is, and one of them has a name.
+  const { rows, wrong } = read(doc.sliceString(0, end))
+  return wrong === null && rows.some((r) => r.name !== '') ? end : 0
+}
+
+/**
+ * Whether other programs may take the start of this text for properties though it is not drawn as some: too long, or unreadable after an
+ * empty line. New ones above it would hide them. @param {State['doc']} doc
+ */
+export function hidesProperties(doc) {
+  if (!/^---[ \t]*$/.test(doc.line(1).text) || endIn(doc) > 0) return false
+  const end = closingIn(doc)
+  return end > 0 && /\n[^\s#:-][^\n:]*:(?:[ \t]|\n)/.test(doc.sliceString(0, end))
 }
 
 /** A list's mark with the room after it: more than four spaces are a block of code in the item. @param {RegExpExecArray} mark */

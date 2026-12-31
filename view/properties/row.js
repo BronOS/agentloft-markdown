@@ -3,7 +3,7 @@
 import { meaningOf } from '../links.js'
 import { icon } from '../menu.js'
 import { button, FIELDS, LETTERS, make, onTyping, setText } from './fields.js'
-import { NEEDS } from './yaml.js'
+import { bare, NEEDS } from './yaml.js'
 
 /** @typedef {import('./yaml.js').Row} Row */
 /** @typedef {import('./fields.js').Kind} Kind */
@@ -32,6 +32,8 @@ export class RowView {
     this.part = part
     /** What the file has; its place is always the one of now. */
     this.row = row
+    /** All that the file has of it: who asks before an act, whether it is still the one that somebody saw, compares this. */
+    this.text = ''
     this.fixed = part.fixed
     /** Its type as it is shown, which is what somebody chose while the value does not fit it. */
     this.type = ''
@@ -99,7 +101,7 @@ export class RowView {
     this.type = type
     this.asked = asked
     if (row.value !== was.value || type !== 'number') this.bad = null
-    this.meaning = row.type === 'link' ? meaningOf(row.value) : null
+    this.meaning = row.type === 'link' ? meaningOf(row.value, true) : null
     const label = this.label()
     this.dom.setAttribute('aria-label', label)
     this.icon.replaceChildren(icon(iconOf(row.type === 'raw' || row.type === 'comment' ? row.type : type, row.name)))
@@ -174,6 +176,18 @@ export class RowView {
       this.putBack()
       this.input?.focus()
     }))
+  }
+
+  /** What is typed here and not in the file: a name, a value for a list, a number that is none. '' when there is nothing. */
+  draft() {
+    if (this.input !== null && this.input.value !== this.row.name) return bare(this.input.value)
+    return this.bad ?? this.listed()
+  }
+
+  /** What is typed for a list, and not among its values yet. */
+  listed() {
+    const el = this.kind === 'list' ? this.field?.el : null
+    return el instanceof HTMLInputElement ? bare(el.value) : ''
   }
 
   /** The name as the file has it. */

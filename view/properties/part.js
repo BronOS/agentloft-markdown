@@ -6,22 +6,27 @@
 import * as sdk from '/sdk/1/editor.js'
 import { moving } from '../carry.js'
 import { beside, follow } from '../follow.js'
+import { hidesProperties } from '../live/lines.js'
 import { icon } from '../menu.js'
 import { marked, noteMarks } from '../notes.js'
 import { Broken } from './broken.js'
-import { choose, isChoosing } from './choose.js'
+import { after, idOf, whatBreaks } from './check.js'
+import { choose, closeStale, isChoosing } from './choose.js'
 import { draft, setDraft } from './draft.js'
 import { drag } from './drag.js'
 import { button, make } from './fields.js'
 import { lastTool, onKey } from './keys.js'
-import { moreButton, New } from './new.js'
+import { forget, moreButton, New, typedName } from './new.js'
 import { RowView } from './row.js'
 import { hush, tell, toast } from './say.js'
 import { around, own, props, setProps, typeOf } from './state.js'
-import { add, addItems, as, bare, dropItem, isTime, move, remove, rename, setList, setValue, textOf, yaml } from './yaml.js'
+import {
+  add, addItems, as, bare, dropItem, isTime, LONGEST, move, only, remove, rename, setList, setValue, textOf, yaml,
+} from './yaml.js'
 
 const { isolateHistory, redo, undo } = sdk.commands
 const { getSearchQuery, searchPanelOpen } = sdk.search
+const { Transaction } = sdk.state
 
 /** @typedef {import('../live/lines.js').View} View */
 /** @typedef {import('../live/lines.js').State} State */
@@ -30,6 +35,9 @@ const { getSearchQuery, searchPanelOpen } = sdk.search
 /** @typedef {import('./yaml.js').Type} Type */
 /** @typedef {import('./yaml.js').Change} Change */
 /** @typedef {import('/sdk/1/editor.js').view.ViewUpdate} ViewUpdate */
+/** @typedef {import('/sdk/1/editor.js').state.TransactionSpec} Spec */
+/** A row as somebody saw it when they began something: `text` is all that the file had of it. */
+/** @typedef {{ view: RowView, text: string }} Seen */
 /**
  * From when a field got the keys until it loses them: what is typed meanwhile is one step back.
  * @typedef {object} Turn
@@ -38,9 +46,10 @@ const { getSearchQuery, searchPanelOpen } = sdk.search
  * @property {string | undefined} was the value when it had no quotes
  * @property {boolean} loose there was nothing, so what is typed says what it is
  * @property {boolean} typed the file has something of it
+ * @property {string} before all that was behind the name, for Escape
  */
 /** @type {Turn} */
-const NO_TURN = { view: null, quote: '', was: undefined, loose: false, typed: false }
+const NO_TURN = { view: null, quote: '', was: undefined, loose: false, typed: false, before: '' }
 
 /** A field as high as four lines and a bit is a long one, in pixels. */
 const LONG = 96
@@ -60,6 +69,22 @@ const parts = new WeakMap()
 /** @param {View} view */
 export const partOf = (view) => parts.get(view)
 
+/** Another program wrote to the file. @param {ViewUpdate} u */
+const isOuter = (u) => u.transactions.some((tr) => tr.docChanged && tr.annotation(Transaction.addToHistory) === false)
+
+/** What was typed and has no place in the file any more is said, and not lost in silence. @param {readonly string[]} all */
+function sayLost(all) {
+  const words = [...new Set(all)].filter(Boolean).map((s) => `“${s.length > 60 ? `${s.slice(0, 60)}…` : s}”`).join(', ')
+  // The page may be in the middle of being drawn.
+  if (words !== '') queueMicrotask(() => toast(`The file changed meanwhile, so what you typed is not in it: ${words}`))
+}
+
+/** Whether a name is too long to be one, and it is said. @param {string} name */
+function isLong(name) {
+  if (name.length > LONGEST) toast(`A name has ${LONGEST} letters at most, and this one ${name.length}`)
+  return name.length > LONGEST
+}
+
 /** @param {State} state @returns {Pick<Props, 'end' | 'shut' | 'ask' | 'edit' | 'hints' | 'read' | 'text'>} */
 const now = (state) => state.field(props)
 
@@ -76,13 +101,15 @@ export class Part {
     /** @type {Broken | null} */
     this.broken = null
     this.turn = NO_TURN
+    /** What this draws was written by another program. */
+    this.outer = false
     /** The row whose field writes to the file right now. @type {RowView | null} */
     this.typing = null
     /** Ends a drag that is going on. @type {(() => void) | null} */
     this.dragged = null
     this.ends = new AbortController()
     this.dom = make('div', 'md-props')
-    this.box = make('section', '', { 'aria-label': 'Properties' })
+    this.box = make('section', '', { 'aria-label': 'Properties', tabindex: '-1' })
     this.fold = button('al-ghost', '', () => this.press())
     this.fold.setAttribute('aria-controls', 'md-props-rows')
     this.words = make('span', '')
@@ -105,10 +132,19 @@ export class Part {
     this.ends.abort()
     this.sizes.disconnect()
     if (parts.get(this.view) === this) parts.delete(this.view)
+    // All of them went: a row that is only shown another way has nothing left to say (`finish`).
+    sayLost(this.rows.map((r) => r.draft()))
+    closeStale(this)
     if (this.new === null) return
     this.new.destroy()
     // The file is shown another way now.
-    setTimeout(() => partOf(this.view) ?? this.stopNew())
+    setTimeout(() => {
+      // Another part goes on with it.
+      if (partOf(this.view)?.new) return
+      sayLost([typedName(this.view)])
+      forget(this.view)
+      this.stopNew()
+    })
   }
 
   listen() {
@@ -188,7 +224,8 @@ export class Part {
 
   /** After the document changed, or what is known beside it. @param {boolean} [first] */
   draw(first = false) {
-    const { state } = this.view
+    const { view } = this
+    const { state } = view
     const is = this.is = now(state)
     const way = this.fixed ? null : state.field(draft)
     const shut = is.shut && way === null
@@ -212,6 +249,12 @@ export class Part {
     this.fold.title = shut ? 'Show the properties' : 'Fold the properties'
     this.words.textContent = !shut ? 'Properties' : count === 1 ? '1 property' : `${count} properties`
     this.drawRows(rows)
+    // Where the rows cannot be read there is no place for another one.
+    if (broken && this.new !== null) later(() => {
+      if (this.broken === null || this.new === null) return
+      sayLost([typedName(view)])
+      this.stopNew()
+    })
     if (way === null) this.endNew()
     else if (this.new === null) {
       this.new = new New(this)
@@ -232,11 +275,13 @@ export class Part {
 
   /** Each row keeps its elements, with the keys in them, wherever it goes. @param {import('./yaml.js').Row[]} rows */
   drawRows(rows) {
-    const { is, typing } = this
+    const { is, outer, typing, turn } = this
     const old = this.rows
     /** @type {Set<RowView>} */
     const taken = new Set()
     const names = new Map(old.filter((r) => r.row.name !== '').map((r) => [r.row.name, r]))
+    /** @type {string[]} */
+    const lost = []
     const same = rows.map((row) => {
       const nameless = (/** @type {RowView} */ r) => r.row.name === '' && !taken.has(r) && r.row.value === row.value
       const view = names.get(row.name) ?? (row.name === '' ? old.find(nameless) : undefined)
@@ -246,8 +291,9 @@ export class Part {
     this.rows = rows.map((row, n) => {
       let view = same[n]
       if (view === undefined) {
-        // It has another name now.
-        const before = old[n]
+        // The person gave it another name, or took one back. When another program did, it is another row: what was meant for the old
+        // one is not meant for this.
+        const before = outer ? undefined : old[n]
         const has = (/** @type {import('./yaml.js').Row} */ r) => r.key.to > r.key.from
         const was = rows.length === old.length && before !== undefined && !taken.has(before) && has(before.row) === has(row)
         view = was ? /** @type {RowView} */ (before) : new RowView(this, row)
@@ -255,10 +301,20 @@ export class Part {
       }
       const asked = is.ask !== null && row.name !== '' && is.ask.name === row.name
       const type = asked ? /** @type {string} */ (is.ask?.type) : typeOf(is, row)
+      const { bad, text } = view
+      view.text = is.text.slice(row.from, row.to)
       view.show(row, type, asked, is.edit === row.name && row.name !== '', view === typing)
+      if (outer && bad !== null && view.bad === null) lost.push(bad)
+      // What Escape would put back is not what this one has replaced.
+      if (outer && turn.view === view && text !== view.text) this.begin(view)
       return view
     })
-    for (const view of old) if (!taken.has(view)) view.dom.remove()
+    for (const view of old) {
+      if (taken.has(view)) continue
+      if (outer) lost.push(view.draft())
+      view.dom.remove()
+    }
+    sayLost(lost)
     let next = this.list.firstChild
     for (const { dom } of this.rows) {
       if (dom === next) next = next.nextSibling
@@ -267,8 +323,12 @@ export class Part {
   }
 
   endNew() {
-    this.new?.destroy()
-    this.new?.dom.remove()
+    // Of a part that was drawn anew the one before it says so (`destroy`).
+    if (this.new === null) return
+    if (this.outer) sayLost([typedName(this.view)])
+    forget(this.view)
+    this.new.destroy()
+    this.new.dom.remove()
     this.new = null
   }
 
@@ -323,16 +383,27 @@ export class Part {
   after(u, had) {
     const { state, startState: was } = u
     const other = state.field(props) !== was.field(props, false) || state.field(draft) !== was.field(draft, false)
+    const outer = this.outer = isOuter(u)
     if (u.docChanged) {
-      hush()
+      // What another program writes is no step of the person's, so Undo still means what is said there.
+      if (!outer) hush()
       if (!u.transactions.some((tr) => tr.annotation(own))) this.dragged?.()
     }
+    const on = this.rowOf(document.activeElement)
+    const place = on === undefined ? -1 : this.rows.indexOf(on)
     const finds = getSearchQuery(state) !== getSearchQuery(was) || searchPanelOpen(state) || searchPanelOpen(was)
     if (other) this.draw()
     else if (finds || marked(was, state)) this.mark()
+    this.outer = false
+    if (outer) closeStale(this)
     if (u.transactions.some((tr) => tr.annotation(own))) return
     const back = u.transactions.some((tr) => tr.isUserEvent('undo') || tr.isUserEvent('redo'))
-    if (back) this.turn = { ...this.turn, typed: false }
+    if (back && this.turn.view !== null && this.rows.includes(this.turn.view)) this.begin(this.turn.view)
+    // The row with the keys is another one now. Who is still typing types into nothing, and not into what came in its place.
+    if (outer && had && !this.hasKeys()) {
+      if (place >= 0 && this.rows.length > 0) return this.go(this.rows[Math.min(place, this.rows.length - 1)], 'icon')
+      if (this.broken !== null) return this.box.focus({ preventScroll: true })
+    }
     if (had && (back || !this.hasKeys())) this.take()
   }
 
@@ -358,7 +429,49 @@ export class Part {
   begin(view) {
     const { row, type, asked } = view
     const was = row.quote === '' && !asked ? row.value : undefined
-    this.turn = { view, quote: asked ? '' : row.quote, was, loose: type === 'empty', typed: false }
+    const before = this.is.text.slice(row.colon, row.to)
+    this.turn = { view, quote: asked ? '' : row.quote, was, loose: type === 'empty', typed: false, before }
+  }
+
+  /**
+   * The value is what it was when its field got the keys. Undo does that, when it does just that; another program may have written
+   * since, and then the last step may be one in another field.
+   * @param {RowView} view
+   */
+  putBack(view) {
+    const { state } = this.view
+    const { colon, to } = view.row
+    const changes = only(this.is.text, { from: colon, to }, this.turn.before)
+    const then = state.update({ changes }).newDoc
+    /** @type {import('/sdk/1/editor.js').state.Transaction | null} */
+    let back = null
+    undo({ state, dispatch: (tr) => { back = tr } })
+    const step = /** @type {import('/sdk/1/editor.js').state.Transaction | null} */ (back)
+    if (step !== null && step.newDoc.eq(then)) this.view.dispatch(step)
+    else this.edit(view, () => changes)
+    if (this.rows.includes(view)) this.begin(view)
+  }
+
+  /** What is typed and not in the file yet is decided at once, as when the keys leave: written when it can be, else dropped. */
+  finish() {
+    if (this.new !== null && (this.new.value === '' || !this.add(this.new.value, false))) this.stopNew()
+    for (const view of this.rows.slice()) {
+      if (view.input !== null && view.input.value !== view.row.name) this.rename(view, false)
+      const listed = view.listed()
+      if (listed !== '') this.addTo(view, listed)
+      if (view.bad !== null) {
+        toast(`“${view.bad}” is not a number. The file still has ${view.row.value || 'nothing here'}`)
+        view.bad = null
+      }
+      this.checkDate(view)
+    }
+  }
+
+  /** A day that there is not does not stay on the page. @param {RowView} view */
+  checkDate(view) {
+    if (!view.field?.wrong?.()) return
+    view.field.put(view.row)
+    toast(`That is no date. The file still has ${view.row.value || 'nothing here'}`)
   }
 
   /** @param {HTMLElement} on @param {EventTarget | null} to */
@@ -370,7 +483,7 @@ export class Part {
     if (on === this.new?.input) {
       const mine = this.new
       return later(() => {
-        if (this.new !== mine || mine.dom.contains(document.activeElement)) return
+        if (this.new !== mine || partOf(this.view) !== this || mine.dom.contains(document.activeElement)) return
         if (mine.value === '' || !this.add(mine.value, false)) this.stopNew()
       })
     }
@@ -380,16 +493,13 @@ export class Part {
     if (on !== view.input && on instanceof HTMLInputElement && view.kind === 'list' && bare(on.value) !== '') {
       const { value } = on
       on.value = ''
-      later(() => this.rows.includes(view) && this.addTo(view, value))
+      later(() => (this.rows.includes(view) && partOf(this.view) === this ? this.addTo(view, value) : sayLost([value])))
     }
     if (to instanceof Node && view.dom.contains(to)) return
     later(() => {
       if (!this.rows.includes(view) || view.dom.contains(document.activeElement)) return
       view.sayBad()
-      if (view.field?.wrong?.()) {
-        view.field.put(view.row)
-        toast(`That is no date. The file still has ${view.row.value || 'nothing here'}`)
-      }
+      this.checkDate(view)
       if (this.is.edit === view.row.name && this.is.edit !== null) this.note({ edit: null })
       // Only now it looks as what it is.
       else if (view.late) this.draw()
@@ -498,12 +608,58 @@ export class Part {
 
   /**
    * One act: one step back. False when the document refused it.
-   * @param {readonly Change[]} changes @param {import('/sdk/1/editor.js').state.TransactionSpec} [more]
+   * @param {readonly Change[]} changes @param {Spec} [more]
    */
   act(changes, more = {}) {
     const { doc } = this.view.state
     this.view.dispatch({ changes, userEvent: 'input.property', annotations: [own.of(true), isolateHistory.of('full')], ...more })
     return changes.length === 0 || this.view.state.doc !== doc
+  }
+
+  /** Whether this is what the page shows, drawn from the text of now. */
+  isNow() {
+    return partOf(this.view) === this && now(this.view.state).text === this.is.text
+  }
+
+  /** @param {RowView} view @returns {Seen} */
+  seen = (view) => ({ view, text: view.text })
+
+  /** Whether a row is on the page still, and says what it said. @param {Seen} seen */
+  holds = ({ view, text }) => partOf(this.view) === this && this.rows.includes(view) && view.text === text
+
+  /** Nothing was done, since what was meant is not there any more. @param {RowView} view */
+  stale(view) {
+    if (this.rows.includes(view)) view.field?.put(view.row)
+    toast(`“${view.label()}” changed in the file meanwhile, so nothing was done`)
+  }
+
+  /**
+   * The one way to a row in the file. The row is found again in the text of now: `drawRows` knows after each change which one it is. One
+   * that is gone gets nothing, and nor does one whose change would make another property say something else. False when nothing was
+   * written though something was to be.
+   * @param {RowView} view @param {(text: string, row: import('./yaml.js').Row) => readonly Change[]} make
+   * @param {Spec | ((changes: readonly Change[]) => Spec)} [more] @param {readonly string[]} [names] other names that it is about
+   */
+  edit(view, make, more = {}, names = []) {
+    const { read: had, text } = this.is
+    if (had === null || !this.isNow() || !this.rows.includes(view)) {
+      this.stale(view)
+      return false
+    }
+    const changes = make(text, view.row)
+    if (changes.length === 0) return true
+    return this.keeps(changes, [idOf(text, view.row), ...names]) && this.act(changes, typeof more === 'function' ? more(changes) : more)
+  }
+
+  /** Whether all other properties stay what they are; else it is said. @param {readonly Change[]} changes @param {string[]} mine */
+  keeps(changes, mine) {
+    const { read: had, text } = this.is
+    if (had === null) return true
+    const other = whatBreaks(text, after(text, changes), new Set(mine), had)
+    if (other === null) return true
+    const what = other.trim().split('\n', 1)[0]
+    toast(what ? `Not done: “${what}” would not mean the same any more` : 'Not done: the properties could not be read any more')
+    return false
   }
 
   /** What is no part of the file. @param {Parameters<typeof setProps.of>[0]} now */
@@ -513,29 +669,29 @@ export class Part {
 
   /** What is typed: all of one turn is one step back. @param {RowView} view @param {string} now */
   write(view, now) {
-    const { is, view: { state } } = this
-    const changes = setValue(is.text, view.row, now)
-    if (changes.length === 0) return
-    if (this.turn.view !== view) this.begin(view)
-    const last = /** @type {Change} */ (changes.at(-1))
+    const { doc } = this.view.state
+    if (this.turn.view !== view && this.rows.includes(view)) this.begin(view)
+    const { typed } = this.turn
     this.typing = view
-    this.view.dispatch({
-      changes,
-      selection: { anchor: last.from + last.insert.length },
-      effects: view.asked ? setProps.of({ ask: null }) : [],
-      // The second joins the first, however long somebody thinks between them.
-      userEvent: this.turn.typed ? 'input.type.compose' : 'input.type',
-      annotations: [own.of(true), ...(this.turn.typed ? [] : [isolateHistory.of('before')])],
+    const done = this.edit(view, (text, row) => setValue(text, row, now), (changes) => {
+      const last = /** @type {Change} */ (changes.at(-1))
+      return {
+        selection: { anchor: last.from + last.insert.length },
+        effects: view.asked ? setProps.of({ ask: null }) : [],
+        // The second joins the first, however long somebody thinks between them.
+        userEvent: typed ? 'input.type.compose' : 'input.type',
+        annotations: [own.of(true), ...(typed ? [] : [isolateHistory.of('before')])],
+      }
     })
     this.typing = null
-    if (this.view.state.doc === state.doc) view.field?.put(view.row)
-    else this.turn = { ...this.turn, typed: true }
+    if (!done) view.field?.put(view.row)
+    else if (this.view.state.doc !== doc) this.turn = { ...this.turn, typed: true }
     this.tell()
   }
 
   /** @param {RowView} view @param {string} now */
   set(view, now) {
-    if (!this.act(setValue(this.is.text, view.row, now), { effects: setProps.of({ ask: null }) })) view.field?.put(view.row)
+    if (!this.edit(view, (text, row) => setValue(text, row, now), { effects: setProps.of({ ask: null }) })) view.field?.put(view.row)
   }
 
   press() {
@@ -552,9 +708,8 @@ export class Part {
       this.note({ ask: { name: row.name, type, was: textOf(row) }, edit: null })
       return this.go(view)
     }
-    const { text } = this.is
-    const changes = Array.isArray(value) ? setList(text, row, value) : setValue(text, row, value)
-    if (!this.act(changes, { effects: setProps.of({ ask: null, edit: null, hint: [row.name, type] }) })) return
+    const make = (/** @type {string} */ text) => (Array.isArray(value) ? setList(text, row, value) : setValue(text, row, value))
+    if (!this.edit(view, make, { effects: setProps.of({ ask: null, edit: null, hint: [row.name, type] }) })) return
     this.go(view)
     if (type === 'date' && isTime(row.value)) toast(`The time, ${row.value.slice(11)}, is gone from the file`, this.view)
   }
@@ -567,7 +722,7 @@ export class Part {
 
   /** @param {RowView} view @param {string} typed */
   makeText(view, typed) {
-    this.act(setValue(this.is.text, view.row, yaml(typed)))
+    this.edit(view, (text, row) => setValue(text, row, yaml(typed)))
     this.go(view)
   }
 
@@ -579,7 +734,7 @@ export class Part {
     const have = row.items.map((i) => i.value)
     const all = [...new Set(typed.split(',').map((s) => (row.name === 'tags' ? bare(s).replace(/^#/, '') : bare(s))).filter(Boolean))]
     const fresh = all.filter((v) => !have.includes(v))
-    if (fresh.length > 0 && !this.act(addItems(this.is.text, row, fresh)) && el) el.value = typed
+    if (fresh.length > 0 && !this.edit(view, (text) => addItems(text, view.row, fresh)) && el) el.value = typed
     this.tell()
     const again = all.find((v) => have.includes(v))
     if (again === undefined) return
@@ -592,7 +747,7 @@ export class Part {
   /** @param {RowView} view @param {number} n */
   dropFrom(view, n) {
     const { row } = view
-    if (!this.act(dropItem(this.is.text, row, n))) return
+    if (!this.edit(view, (text) => dropItem(text, row, n))) return
     tell(`${row.items[n]?.value} removed`)
     this.go(view)
   }
@@ -603,11 +758,16 @@ export class Part {
    */
   rename(view, here) {
     const { input, row } = view
-    if (input === null) return true
+    // One that is gone has said so (`drawRows`).
+    if (input === null || !this.rows.includes(view) || partOf(this.view) !== this) return true
     const name = bare(input.value)
     if (name === '' || name === row.name) {
       view.putBack()
       return true
+    }
+    if (isLong(name)) {
+      if (!here) view.putBack()
+      return false
     }
     if (this.rows.some((r) => r !== view && r.row.name === name)) {
       if (here) view.sayTaken(name)
@@ -620,7 +780,7 @@ export class Part {
     const { ask, hints } = this.is
     const type = hints.get(row.name) ?? (row.type === 'empty' && view.type !== 'empty' ? /** @type {Type} */ (view.type) : undefined)
     const effects = setProps.of({ ...(ask?.name === row.name ? { ask: { ...ask, name } } : {}), ...(type ? { hint: [name, type] } : {}) })
-    if (!this.act(rename(this.is.text, row, name), { effects })) view.putBack()
+    if (!this.edit(view, (text) => rename(text, row, name), { effects }, [name])) view.putBack()
     return true
   }
 
@@ -628,6 +788,7 @@ export class Part {
   moveTo(view, to, piece) {
     const { read, text } = this.is
     const from = this.rows.indexOf(view)
+    if (from < 0) return this.stale(view)
     if (read === null || to < 0 || to > this.rows.length || to === from || to === from + 1) return
     const had = this.hasKeys()
     const { from: start, to: end } = view.row
@@ -635,7 +796,8 @@ export class Part {
     const now = to < from ? at : at - (end + 1 - start)
     // The person's notes on it go along.
     const goes = moving.of({ kind: 'property', was: { from: start, to: end }, now: { from: now, to: now + end - start } })
-    if (!this.act(move(text, read, from, to), { annotations: [own.of(true), isolateHistory.of('full'), goes] })) return
+    const more = { annotations: [own.of(true), isolateHistory.of('full'), goes] }
+    if (!this.edit(view, () => move(text, read, from, to), more)) return
     if (piece !== null || had) this.go(view, piece ?? 'icon')
     tell(`${view.label()}: now ${this.rows.indexOf(view) + 1} of ${this.rows.length}`)
   }
@@ -644,11 +806,11 @@ export class Part {
   remove(view) {
     const { read, text } = this.is
     const n = this.rows.indexOf(view)
-    if (read === null || n < 0) return
+    if (read === null || n < 0) return this.stale(view)
     const { row } = view
     const [last, page] = [this.rows.length === 1, this.view]
     if (last) page.focus()
-    if (!this.act(remove(text, read, n, page.state.doc.length > this.is.end))) return
+    if (!this.edit(view, () => remove(text, read, n, page.state.doc.length > this.is.end))) return
     // The last one took the part with it.
     if (last) page.dispatch({ selection: { anchor: 0 }, annotations: own.of(true), scrollIntoView: true })
     else this.go(this.rows[Math.min(n, this.rows.length - 1)], 'name')
@@ -671,7 +833,10 @@ export class Part {
   }
 
   /** @param {{ row: import('./yaml.js').Row }} view */
-  toSource({ row }) {
+  toSource(view) {
+    // What is typed here and there comes first, since it moves the lines below it.
+    this.finish()
+    const { row } = view
     this.view.state.facet(around)?.source(row.from, row.to)
   }
 
@@ -688,12 +853,22 @@ export class Part {
   /** The new row has a name, and only now is it in the file. False when another has it. @param {string} name @param {boolean} [go] */
   add(name, go = true) {
     const { view, is } = this
+    // Another program wrote over the place that it was begun at.
+    if (!this.isNow() || view.state.field(draft) === null) return false
     if (this.rows.some((r) => r.row.name === name)) {
       if (go) this.new?.sayTaken(name)
       return false
     }
+    // What cannot be read has no end to put it at.
+    if (isLong(name) || (is.read !== null && is.read.wrong !== null)) return false
     const { changes, caret } = add(is.read, name, view.state.field(draft) === 'dash')
-    if (!this.act(changes, { selection: { anchor: caret }, effects: setDraft.of(null) })) return false
+    if (!this.keeps(changes, [name])) return false
+    // It is in the file now, and not lost with its row.
+    forget(view)
+    if (!this.act(changes, { selection: { anchor: caret }, effects: setDraft.of(null) })) {
+      this.new?.keep(name)
+      return false
+    }
     // The part may be another one now: it stands for other lines.
     const now = partOf(view)
     if (go) now?.go(now.rows.at(-1))
@@ -702,6 +877,7 @@ export class Part {
 
   /** Nothing new after all. */
   stopNew() {
+    forget(this.view)
     if (this.new !== null) this.view.dispatch({ effects: setDraft.of(null), annotations: own.of(true) })
   }
 }
@@ -709,7 +885,7 @@ export class Part {
 /** Whether the file has properties already; null when no other can be begun, since they cannot be read. @param {State} state */
 export function beginning(state) {
   const { read } = state.field(props)
-  return read !== null && read.wrong !== null ? null : read !== null
+  return (read === null ? hidesProperties(state.doc) : read.wrong !== null) ? null : read !== null
 }
 
 /** The row for a new property comes, and gets the keys. @param {View} view @param {import('./draft.js').Way} way */
