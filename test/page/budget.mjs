@@ -74,3 +74,44 @@ test('a key in a file of 10,000 lines costs little more than in one of 100', asy
     expect(a - b, `${where}: ${a} ms, and ${b} ms in the short file`).toBeLessThan(MORE)
   }
 })
+
+test('a key in a cell of a file with 200 tables costs little more than in one with 3', async ({ doc, page, site }) => {
+  test.setTimeout(60_000)
+  const part = (i) => `## Part ${i}\n\n${'Some words in a line.\n\n'.repeat(21)}| a | b |\n|---|---|\n| one ${i} | two |\n| x | y |\n\n`
+  const many = (n) => Array.from({ length: n }, (_, i) => part(i)).join('')
+  const other = await page.context().newPage()
+  const short = new doc.constructor(other, site, [])
+  await doc.open(many(200))
+  await short.open(many(3))
+  await doc.parsed()
+  /** Types letters into the cell, each as a key does it, and gives how long each took. */
+  const cell = (d, words) => d.page.evaluate(async ([w, n]) => {
+    const v = await globalThis.stand.view()
+    const at = v.state.doc.toString().indexOf(w) + w.length
+    v.focus()
+    v.dispatch({ selection: { anchor: at }, scrollIntoView: true })
+    v.measure()
+    await new Promise((r) => setTimeout(r, 20))
+    if (!document.activeElement?.closest('td')) throw new Error('the keys are not in the cell')
+    const times = []
+    for (let i = 0; i < n; i++) {
+      const start = performance.now()
+      document.execCommand('insertText', false, 'x')
+      // The cell's editor hears of it in a microtask.
+      await Promise.resolve()
+      v.measure()
+      void v.contentDOM.offsetHeight
+      times.push(performance.now() - start)
+      await new Promise((r) => setTimeout(r))
+    }
+    return times
+  }, [words, KEYS / 4])
+  const [long, base] = [[], []]
+  for (let i = 0; i < 4; i++) {
+    long.push(...await cell(doc, '| one 100'))
+    base.push(...await cell(short, '| one 1'))
+  }
+  const [a, b] = [Math.min(...long), Math.min(...base)]
+  expect((await doc.text()).match(/one 100x+/)?.[0]).toHaveLength('one 100'.length + KEYS)
+  expect(a - b, `${a} ms, and ${b} ms in the short file`).toBeLessThan(MORE)
+})

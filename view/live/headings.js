@@ -380,6 +380,12 @@ const wholeLine = EditorView.mouseSelectionStyle.of((view, press) => {
   }
 })
 
+/** Also from a cell of a table in that part. */
+export const foldKeys = [
+  { key: 'Ctrl-Shift-[', mac: 'Cmd-Alt-[', run: foldHere(true) },
+  { key: 'Ctrl-Shift-]', mac: 'Cmd-Alt-]', run: foldHere(false) },
+]
+
 /** Folding where the text is drawn. The keys are CodeMirror's own for it. */
 export const folding = [
   EditorView.decorations.compute([folded], (state) => state.field(folded).drawn),
@@ -393,7 +399,6 @@ export const folding = [
     { key: 'Mod-a', run: toTheEnd(true) },
     { key: 'Mod-End', shift: toTheEnd(false) },
     { mac: 'Cmd-ArrowDown', shift: toTheEnd(false) },
-    { key: 'Ctrl-Shift-[', mac: 'Cmd-Alt-[', run: foldHere(true) },
-    { key: 'Ctrl-Shift-]', mac: 'Cmd-Alt-]', run: foldHere(false) },
+    ...foldKeys,
   ]),
 ]

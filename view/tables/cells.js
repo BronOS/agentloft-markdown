@@ -1,0 +1,672 @@
+// The cell that is typed in. It has a small editor of its own that holds just the characters that the file has there. The document is the
+// only truth: a change goes into the document first, and the cell takes it when the document did, so what refuses a change there refuses
+// it here. The cell keeps no history either: undo is the document's.
+//
+// The document's selection says where one is. While it is in a cell and the text has the keys, that cell is open and gets them; what is
+// selected in the cell is selected in the document. So whatever goes to a place in the text (undo, the find bar, a line to go to) gets
+// into cells by itself.
+
+import * as sdk from '/sdk/1/editor.js'
+import { followAt } from '../follow.js'
+import { foldKeys } from '../live/headings.js'
+import { refs } from '../live/refs.js'
+import { heard } from '../there.js'
+import { drawAgain, drawCell, tdOf } from './drawn.js'
+import { addRow, around, endOf, fromSource, mended, sameCell } from './edits.js'
+import { apart, canType, chosen, foundAt, fromCell, placeAt, tableOf, tables } from './found.js'
+
+const { Annotation, EditorSelection, EditorState, Prec, Transaction } = sdk.state
+const { Decoration, Direction, EditorView, MatchDecorator, ViewPlugin, WidgetType, keymap } = sdk.view
+const { cursorDocEnd, cursorDocStart, cursorPageDown, cursorPageUp, isolateHistory, redo, selectAll, standardKeymap, undo, undoSelection,
+  redoSelection } = sdk.commands
+const { closeSearchPanel, findNext, findPrevious, getSearchQuery, gotoLine, openSearchPanel, searchPanelOpen } = sdk.search
+const { syntaxTree } = sdk.language
+
+/** @typedef {import('../live/lines.js').View} View */
+/** @typedef {import('../live/lines.js').State} State */
+/** @typedef {import('./edits.js').Change} Change */
+/** @typedef {import('./found.js').Found} Found */
+/** @typedef {import('./found.js').Place} Place */
+/** @typedef {import('/sdk/1/editor.js').view.ViewUpdate} ViewUpdate */
+/** Where the caret goes: a place on the screen, an end of the text, places in the document; all of the text is selected without it. */
+/** @typedef {{ x: number, y: number } | 'start' | 'end' | { anchor: number, head: number } | undefined} Where */
+/**
+ * The cell that is typed in.
+ * @typedef {object} Open
+ * @property {View} ed
+ * @property {HTMLTableCellElement} td
+ * @property {number} r
+ * @property {number} c
+ * @property {number} from where its text is in the document, with the spaces that somebody types at its ends
+ * @property {number} to
+ * @property {boolean} missing its row is too short to have it: it comes with the first character
+ * @property {boolean} gone somebody else took it away
+ */
+
+/** The cell takes over what the document has already. */
+const fromDoc = Annotation.define()
+
+// ── Its editor ──
+
+/** What a cell cannot hold is written the way Markdown has it. */
+const fits = EditorState.transactionFilter.of((tr) => {
+  if (!tr.docChanged || tr.annotation(fromDoc)) return tr
+  const changes = mended(tr.newDoc.toString())
+  return changes.length === 0 ? tr : [tr, { changes, sequential: true }]
+})
+
+/** `\|` and `<br>` in a cell, as what they stand for. */
+class Sign extends WidgetType {
+  /** @param {boolean} pipe */
+  constructor(pipe) {
+    super()
+    this.pipe = pipe
+  }
+
+  /** @param {Sign} other @override */
+  eq(other) {
+    return this.pipe === other.pipe
+  }
+
+  /** @override */
+  toDOM() {
+    const out = document.createElement('span')
+    out.append(this.pipe ? '|' : document.createElement('br'))
+    return out
+  }
+}
+const signs = new MatchDecorator({
+  // Two `\` are one of their own, and what comes after them is not theirs.
+  regexp: /\\\\|\\\||<br[ \t]*\/?>/gi,
+  decorate: (add, from, to, [all]) => { if (all !== '\\\\') add(from, to, Decoration.replace({ widget: new Sign(all === '\\|') })) },
+})
+/** The caret goes over them in one step, and they are deleted as one. */
+const looks = ViewPlugin.define((view) => ({
+  marks: signs.createDeco(view),
+  update(u) {
+    this.marks = signs.updateDeco(u, this.marks)
+  },
+}), {
+  decorations: (p) => p.marks,
+  provide: (p) => EditorView.atomicRanges.of((view) => view.plugin(p)?.marks ?? Decoration.none),
+})
+
+/** @param {string} mark @returns {(view: View) => boolean} */
+const wrap = (mark) => (ed) => {
+  ed.dispatch(ed.state.changeByRange((r) => ({
+    changes: [{ from: r.from, insert: mark }, { from: r.to, insert: mark }],
+    range: EditorSelection.range(r.anchor + mark.length, r.head + mark.length),
+  })), { userEvent: 'input' })
+  return true
+}
+
+/** With nothing selected there is nothing to copy: the editor would take all of the cell for a line. */
+const onlyChosen = EditorView.domEventHandlers({
+  copy: (_, ed) => ed.state.selection.main.empty,
+  cut: (_, ed) => ed.state.selection.main.empty,
+})
+
+/** A cell that one gets into is asked to be seen so. */
+const NEAREST = { y: 'nearest', yMargin: 5 }
+
+class Cells {
+  /** @param {View} view */
+  constructor(view) {
+    this.view = view
+    /** @type {Open | null} */
+    this.now = null
+    /** The cell had the keys before the page was drawn anew: without its table it has none any more. */
+    this.had = false
+    this.over = false
+    this.settle = this.settle.bind(this)
+    // The keys may have come before the tables did.
+    queueMicrotask(this.settle)
+  }
+
+  // ── The document changed ──
+
+  /** Before the page is drawn, so that the table knows which of its cells to leave alone. @param {ViewUpdate} u */
+  update(u) {
+    const on = this.now
+    if (on === null) return
+    this.had = on.ed.hasFocus
+    for (const tr of u.transactions) {
+      const place = tr.annotation(fromCell)
+      // A change that was refused on its way moved nothing.
+      if (!place || (!tr.docChanged && (place.from !== on.from || place.to !== on.to))) continue
+      Object.assign(on, place, { missing: on.missing && place.from === place.to && !tr.docChanged })
+    }
+    if (u.docChanged && !u.transactions.some((tr) => tr.annotation(fromCell))) this.find(on, u)
+    else if (u.state.field(tables) !== u.startState.field(tables) && foundAt(u.state, on.from) === null) on.gone = true
+  }
+
+  /** Where the cell is after somebody else's change, or an undo. @param {Open} on @param {ViewUpdate} u */
+  find(on, { startState, state, changes }) {
+    const was = foundAt(startState, on.from)
+    const old = was && tableOf(startState, was)
+    const [from, to] = [changes.mapPos(on.from, 1), changes.mapPos(on.to, -1)]
+    let place = placeAt(state, from)
+    if (was === null || old === null) return void (on.gone = true)
+    const touched = changes.touchesRange(on.from, on.to) !== false
+    const texts = (/** @type {import('./edits.js').Table} */ table, /** @type {number} */ r) =>
+      JSON.stringify(Array.from({ length: table.width }, (_, c) => (c === on.c ? '' : table.rows[r]?.cells[c]?.text ?? '')))
+    // Its row has the same other cells: it is where it was.
+    const here = place !== null && place.table.width === old.width && (on.missing || place.c === on.c)
+      && (place.r === 0) === (on.r === 0) && texts(place.table, place.r) === texts(old, on.r)
+    if (!here && touched) {
+      // It was written anew with what is around it. The table is the one at that place now, or the next one that has the cell.
+      const [a, b] = [changes.mapPos(was.from, -1), changes.mapPos(was.to, 1)]
+      place = null
+      for (const found of state.field(tables).list) {
+        if (found.from > b || found.to < a) continue
+        const table = tableOf(state, found)
+        const at = sameCell(old, on.r, on.c, table)
+        if (at === null) continue
+        place = { found, table, ...at, cell: table.rows[at.r]?.cells[at.c] }
+        break
+      }
+    }
+    if (place === null) return void (on.gone = true)
+    const row = place.table.rows[place.r]
+    const c = on.missing && here ? on.c : place.c
+    const cell = row?.cells[c]
+    if (row === undefined || c >= place.table.width) return void (on.gone = true)
+    Object.assign(on, { r: place.r, c, missing: cell === undefined })
+    if (cell === undefined) on.from = on.to = endOf(row)
+    // Spaces that somebody typed at its end are not the text's to who reads the table.
+    else if (!touched) Object.assign(on, { from, to })
+    else {
+      const { head } = state.selection.main
+      Object.assign(on, { from: cell.from, to: head > cell.to && head <= cell.end ? head : cell.to })
+    }
+  }
+
+  /** After the page is drawn. @param {ViewUpdate} u */
+  after(u) {
+    const { state } = u
+    const own = u.transactions.some((tr) => tr.annotation(fromCell))
+    const other = (u.docChanged || u.selectionSet) && !own
+    const chose = u.transactions.some((tr) => tr.selection)
+    const on = this.now
+    if (on !== null && !own) {
+      const { had } = this
+      if (!canType(state)) this.close(had)
+      else if (chose) {
+        const to = chosen(state)
+        const { anchor, head } = state.selection.main
+        if (to === null) this.close(had)
+        else if (!on.gone && to.found === foundAt(state, on.from) && to.r === on.r && (to.c === on.c || on.missing)) {
+          this.take({ anchor, head })
+        } else if (had) this.open(to.found, to.r, to.c, { anchor, head })
+        else this.close(false)
+      } else if (on.gone) this.leave(on, had)
+      else if (u.docChanged) {
+        this.take()
+        this.tell()
+      }
+    } else if (on === null && (other || state.field(tables) !== u.startState.field(tables, false))) this.settle()
+    const was = u.startState
+    const query = getSearchQuery(state) !== getSearchQuery(was) || searchPanelOpen(state) !== searchPanelOpen(was)
+      || (searchPanelOpen(state) && (u.docChanged || u.selectionSet))
+    const links = state.field(refs, false) !== was.field(refs, false) || syntaxTree(state) !== syntaxTree(was)
+      || u.transactions.some((tr) => tr.effects.some((e) => e.is(heard)))
+    if (query || links) drawAgain(this.view)
+  }
+
+  /** The text has the keys, and its selection is in a cell: the keys are the cell's. */
+  settle() {
+    const { view } = this
+    if (this.over || !view.hasFocus || !canType(view.state)) return
+    const [to, { main }, on] = [chosen(view.state), view.state.selection, this.now]
+    // One that its row does not have yet cannot be told from the one before it.
+    if (on !== null && !on.gone && main.empty && main.head === on.from && view.contentDOM.contains(on.td)) this.select(main)
+    else if (to !== null) this.open(to.found, to.r, to.c, main)
+  }
+
+  /** The cell takes what the document has. @param {{ anchor: number, head: number }} [select] places in the document */
+  take(select) {
+    const on = this.now
+    if (on === null) return
+    const [was, now] = [on.ed.state.doc.toString(), this.view.state.sliceDoc(on.from, on.to)]
+    const most = Math.min(was.length, now.length)
+    let a = 0
+    while (a < most && was[a] === now[a]) a++
+    let z = 0
+    while (z < most - a && was.at(-1 - z) === now.at(-1 - z)) z++
+    const changes = was === now ? [] : [{ from: a, to: was.length - z, insert: now.slice(a, now.length - z) }]
+    const at = (/** @type {number} */ pos) => Math.max(0, Math.min(now.length, pos - on.from))
+    if (changes.length === 0 && select === undefined) return
+    const selection = select && { anchor: at(select.anchor), head: at(select.head) }
+    on.ed.dispatch({ changes, ...(selection ? { selection, scrollIntoView: true } : {}), annotations: fromDoc.of(true) })
+    this.view.requestMeasure()
+  }
+
+  /** The document is told where the cell's caret is. */
+  tell() {
+    const on = this.now
+    if (on === null) return
+    const { anchor, head } = on.ed.state.selection.main
+    const [a, b, { main }] = [on.from + anchor, on.from + head, this.view.state.selection]
+    if (main.anchor === a && main.head === b) return
+    this.view.dispatch({ selection: { anchor: a, head: b }, annotations: fromCell.of({ from: on.from, to: on.to }) })
+  }
+
+  // ── Typing ──
+
+  /**
+   * What happens in the cell happens in the document first.
+   * @param {readonly import('/sdk/1/editor.js').state.Transaction[]} trs @param {View} ed
+   */
+  send(trs, ed) {
+    const [on, { view }] = [this.now, this]
+    const last = trs.at(-1)
+    if (last === undefined) return
+    const [typed, moved] = [trs.some((tr) => tr.docChanged), trs.some((tr) => tr.selection)]
+    if (on?.ed !== ed || trs.some((tr) => tr.annotation(fromDoc)) || !(typed || moved)) return ed.update(trs)
+    if (typed && !canType(view.state)) return
+    const text = last.newDoc.toString()
+    const { anchor, head } = last.newSelection.main
+    /** @type {Change[]} */
+    const changes = []
+    let { from } = on
+    if (typed) {
+      const place = placeAt(view.state, on.from)
+      const row = place?.table.rows[on.r]
+      if (!place || !row) return
+      const more = around(place.table, on.r, on.c, text)
+      if (more.start !== '') changes.push({ from: row.from, to: row.from, insert: more.start })
+      if (more.before !== '') changes.push({ from: on.from, to: on.from, insert: more.before })
+      const all = trs.slice(1).reduce((done, tr) => done.compose(tr.changes), /** @type {any} */ (trs[0]).changes)
+      all.iterChanges((/** @type {number} */ a, /** @type {number} */ b, /** @type {number} */ _c, /** @type {number} */ _d,
+        /** @type {string} */ insert) => changes.push({ from: on.from + a, to: on.from + b, insert: insert.toString() }))
+      if (more.after !== '') changes.push({ from: on.to, to: on.to, insert: more.after })
+      from += more.start.length + more.before.length
+    }
+    const event = trs.map((tr) => tr.annotation(Transaction.userEvent)).find(Boolean)
+    view.dispatch({
+      changes,
+      selection: { anchor: from + anchor, head: from + head },
+      annotations: fromCell.of({ from, to: from + text.length }),
+      ...(event && typed ? { userEvent: event } : {}),
+    })
+    if (this.now !== on) return
+    // The document may have refused it, and then the cell does too.
+    if (view.state.sliceDoc(on.from, on.to) === text) ed.update(trs)
+    else this.tell()
+    view.requestMeasure()
+  }
+
+  // ── In and out ──
+
+  /**
+   * Opens a cell and gives it the keys. False when there is none.
+   * @param {Found | null} found @param {number} r @param {number} c @param {Where} [where] @param {MouseEvent} [press] goes on in the cell
+   */
+  open(found, r, c, where, press) {
+    const { view } = this
+    if (found === null || !canType(view.state)) return false
+    const table = tableOf(view.state, found)
+    const row = table.rows[r]
+    if (row === undefined || c < 0 || c >= table.width) return false
+    const cell = row.cells[c]
+    const place = cell ?? { from: endOf(row), to: endOf(row), end: endOf(row) }
+    let { to } = place
+    // Undone up to a space at the end of the text.
+    if (typeof where === 'object' && 'head' in where) to = Math.max(to, Math.min(Math.max(where.anchor, where.head), place.end))
+    // Far away it is not on the page yet.
+    if (tdOf(view, found.from, r, c) === null) view.dispatch({ effects: EditorView.scrollIntoView(place.from) })
+    const td = tdOf(view, found.from, r, c)
+    if (td === null) return false
+    if (this.now?.td !== td) {
+      const was = this.now
+      const name = fromSource(table.rows[0]?.cells[c]?.text ?? '').trim() || `Column ${c + 1}`
+      const ed = this.editor(view.state.sliceDoc(place.from, to), r > 0 ? `${name}, row ${r}` : name)
+      this.now = { ed, td, r, c, from: place.from, to, missing: cell === undefined, gone: false }
+      td.replaceChildren(ed.dom)
+      td.classList.add('md-on')
+      ed.focus()
+      if (was !== null) this.drop(was)
+    }
+    this.select(where, press)
+    if (this.now) reveal(view, this.now.td, NEAREST)
+    return true
+  }
+
+  /** @param {Where} where @param {MouseEvent} [press] */
+  select(where, press) {
+    const on = this.now
+    if (on === null) return
+    const { ed } = on
+    const { length } = ed.state.doc
+    const at = (/** @type {number} */ pos) => Math.max(0, Math.min(length, pos - on.from))
+    const [anchor, head] = where === undefined ? [0, length] : where === 'start' ? [0, 0] : where === 'end' ? [length, length]
+      : 'head' in where ? [at(where.anchor), at(where.head)] : Array(2).fill(ed.posAtCoords(where, false))
+    ed.focus()
+    ed.dispatch({ selection: { anchor, head } })
+    // A press goes on as one in the cell: from there one selects with the mouse.
+    if (press?.button !== 0) return
+    const { clientX, clientY, detail, shiftKey } = press
+    const same = { clientX, clientY, detail, shiftKey, button: 0, buttons: 1, bubbles: true, cancelable: true, view: window }
+    ed.contentDOM.dispatchEvent(new MouseEvent('mousedown', same))
+  }
+
+  /** @param {string} doc @param {string} label @returns {View} */
+  editor(doc, label) {
+    /** @type {View} */
+    const ed = new EditorView({
+      dispatchTransactions: (trs, of) => this.send(trs, of),
+      state: EditorState.create({
+        doc,
+        extensions: [
+          fits,
+          looks,
+          EditorView.lineWrapping,
+          onlyChosen,
+          EditorView.contentAttributes.of({ 'aria-label': label }),
+          Prec.highest(keymap.of(this.keys())),
+          keymap.of(standardKeymap),
+          // To the find bar, or to another part of the window: then it stays, for when the keys come back.
+          EditorView.domEventHandlers({ blur: () => void setTimeout(() => this.left(ed)) }),
+        ],
+      }),
+    })
+    return ed
+  }
+
+  /** @param {View} ed */
+  left(ed) {
+    if (this.now?.ed === ed && !ed.hasFocus && document.hasFocus()) this.close(false)
+  }
+
+  /** The cell is only shown again. @param {boolean} keys they go to the text, which gives them on when its selection is in a cell */
+  close(keys) {
+    const on = this.now
+    if (on === null) return
+    this.now = null
+    if (keys) this.view.focus()
+    this.drop(on)
+  }
+
+  /** @param {Open} on */
+  drop({ ed, td }) {
+    ed.destroy()
+    td.classList.remove('md-on')
+    const { view } = this
+    const dom = td.closest('.md-table')
+    const place = dom && view.contentDOM.contains(dom) ? foundAt(view.state, view.posAtDOM(dom)) : null
+    const at = place && this.whereIs(place, td)
+    if (place && at) drawCell(view, td, tableOf(view.state, place).rows[at.r]?.cells[at.c], place.widget.fixed)
+  }
+
+  /** @param {Found} found @param {HTMLTableCellElement} td */
+  whereIs(found, td) {
+    const tr = td.parentElement
+    const r = tr === null ? -1 : [...(tr.closest('table')?.rows ?? [])].indexOf(/** @type {HTMLTableRowElement} */ (tr))
+    return r < 0 ? null : { r, c: td.cellIndex, found }
+  }
+
+  /** Its table was made anew: the cell goes there. @param {HTMLTableCellElement | undefined} td */
+  moveTo(td) {
+    const on = this.now
+    if (on === null || td === undefined) return
+    const { had } = this
+    td.replaceChildren(on.ed.dom)
+    td.classList.add('md-on')
+    on.td = td
+    // Safari puts the caret at the start of an element that was moved, and says so a moment later.
+    if (had) queueMicrotask(() => {
+      if (this.now !== on) return
+      on.ed.contentDOM.blur()
+      on.ed.focus()
+      this.take(this.view.state.selection.main)
+    })
+  }
+
+  /**
+   * Somebody else took the cell away. The keys go to the text beside the table, and not into a cell that is another one's.
+   * @param {Open} on @param {boolean} had
+   */
+  leave(on, had) {
+    const { state } = this.view
+    const found = foundAt(state, state.selection.main.head)
+    if (found === null || !had) return this.close(had)
+    const pos = found.to < state.doc.length ? found.to + 1 : found.from - 1
+    if (pos >= 0) {
+      this.close(true)
+      this.view.dispatch({ selection: { anchor: pos } })
+    } else this.open(found, Math.min(on.r, tableOf(state, found).rows.length - 1), 0, 'end')
+  }
+
+  /** The table and the row of the open cell. */
+  here() {
+    const on = /** @type {Open} */ (this.now)
+    const found = /** @type {Found} */ (foundAt(this.view.state, on.from))
+    return { found, table: tableOf(this.view.state, found), r: on.r, c: on.c }
+  }
+
+  /**
+   * Out of the table, to the line before or after it. At the end of the file a new line is made, but for Escape.
+   * @param {boolean} up @param {boolean} [make]
+   */
+  out(up, make = true) {
+    const { found: { from, to } } = this.here()
+    const { doc } = this.view.state
+    const event = { userEvent: 'input', scrollIntoView: true }
+    if (up && from > 0) this.view.dispatch({ selection: { anchor: from - 1 }, scrollIntoView: true })
+    else if (!up && to < doc.length) this.view.dispatch({ selection: { anchor: to + 1 }, scrollIntoView: true })
+    else if (make && up) this.view.dispatch({ changes: { from: 0, insert: '\n' }, selection: { anchor: 0 }, ...event })
+    else if (make) this.view.dispatch({ changes: { from: to, insert: '\n' }, selection: { anchor: to + 1 }, ...event })
+    else if (from > 0) this.view.dispatch({ selection: { anchor: from - 1 }, scrollIntoView: true })
+    else {
+      // There is only the table: nothing has the keys then.
+      const { ed } = /** @type {Open} */ (this.now)
+      this.close(false)
+      ed.contentDOM.blur()
+    }
+    return true
+  }
+
+  /** The next cell, by so many, in the order one reads. @param {number} by @param {Where} [where] */
+  step(by, where) {
+    const { found, table, r, c } = this.here()
+    const n = r * table.width + c + by
+    if (n < 0 || n >= table.rows.length * table.width) return false
+    return this.open(found, Math.floor(n / table.width), n % table.width, where)
+  }
+
+  /** A row below the last one, and into it. @param {number} c */
+  addRow(c) {
+    const { found, table } = this.here()
+    const [{ view }, r] = [this, table.rows.length]
+    view.dispatch({ changes: addRow(view.state, table, r), userEvent: 'input', annotations: isolateHistory.of('full') })
+    return this.open(foundAt(view.state, found.from), r, c)
+  }
+
+  /** @returns {import('/sdk/1/editor.js').view.KeyBinding[]} */
+  keys() {
+    const { view } = this
+    /** @param {boolean} down @returns {(ed: View) => boolean} */
+    const upDown = (down) => (ed) => {
+      const { main } = ed.state.selection
+      const to = ed.moveVertically(main, down)
+      const at = ed.coordsAtPos(main.head, main.assoc || 1)
+      // Another line of the same cell: the editor's own.
+      if (!main.empty) return false
+      const top = ed.coordsAtPos(to.head, to.assoc || 1)?.top
+      if (to.head !== main.head && at && top !== undefined && Math.abs(top - at.top) > 4) return false
+      const { found, table, r, c } = this.here()
+      const next = r + (down ? 1 : -1)
+      if (!table.rows[next]) return this.out(!down)
+      const td = tdOf(view, found.from, next, c)?.getBoundingClientRect()
+      return this.open(found, next, c, td && at ? { x: at.left, y: down ? td.top + 12 : td.bottom - 12 } : 'start')
+    }
+    /** @param {boolean} right @returns {(ed: View) => boolean} */
+    const side = (right) => (ed) => {
+      const { empty, head } = ed.state.selection.main
+      const on = right === (ed.textDirectionAt(head) === Direction.LTR)
+      if (!empty || head !== (on ? ed.state.doc.length : 0)) return false
+      return this.step(on ? 1 : -1, on ? 'start' : 'end') || this.out(!on)
+    }
+    /** What the document does, wherever in it the caret is. @param {(view: View) => boolean} run */
+    const doc = (run) => () => {
+      run(view)
+      return true
+    }
+    /** @param {boolean} split */
+    const link = (split) => () => {
+      const { head } = view.state.selection.main
+      const spot = this.now?.td.getBoundingClientRect() ?? null
+      return followAt(view, head, 1, split, spot) || followAt(view, head, -1, split, spot)
+    }
+    return [
+      { key: 'Tab', run: () => this.step(1) || this.addRow(0), shift: () => this.step(-1) || true },
+      {
+        key: 'Enter',
+        run: () => {
+          const { found, table, r, c } = this.here()
+          return table.rows[r + 1] ? this.open(found, r + 1, c) : this.addRow(c)
+        },
+        shift: (ed) => {
+          ed.dispatch(ed.state.replaceSelection('<br>'), { userEvent: 'input', scrollIntoView: true })
+          return true
+        },
+      },
+      { key: 'ArrowDown', run: upDown(true) },
+      { key: 'ArrowUp', run: upDown(false) },
+      { key: 'ArrowRight', run: side(true) },
+      { key: 'ArrowLeft', run: side(false) },
+      { key: 'Escape', run: () => escape(view) },
+      { key: 'PageDown', run: doc(cursorPageDown) },
+      { key: 'PageUp', run: doc(cursorPageUp) },
+      { key: 'Mod-Home', mac: 'Cmd-ArrowUp', run: doc(cursorDocStart) },
+      { key: 'Mod-End', mac: 'Cmd-ArrowDown', run: doc(cursorDocEnd) },
+      { mac: 'Cmd-Home', run: doc(cursorDocStart) },
+      { mac: 'Cmd-End', run: doc(cursorDocEnd) },
+      {
+        // All of the cell, and once more all of the document. From an empty cell nothing: who clears a cell means no more than it.
+        key: 'Mod-a',
+        run: (ed) => {
+          const { from, to } = ed.state.selection.main
+          const { length } = ed.state.doc
+          return length === 0 || (to - from === length && doc(selectAll)())
+        },
+      },
+      { key: 'Mod-z', run: doc(undo), shift: doc(redo), preventDefault: true },
+      { key: 'Mod-y', run: doc(redo), preventDefault: true },
+      { key: 'Mod-u', run: doc(undoSelection), shift: doc(redoSelection), preventDefault: true },
+      { key: 'Mod-f', run: doc(openSearchPanel), preventDefault: true },
+      { key: 'Mod-g', run: doc(findNext), shift: doc(findPrevious), preventDefault: true },
+      { key: 'F3', run: doc(findNext), shift: doc(findPrevious), preventDefault: true },
+      { key: 'Mod-Alt-g', run: doc(gotoLine), preventDefault: true },
+      { key: 'Mod-b', run: wrap('**'), preventDefault: true },
+      { key: 'Mod-i', run: wrap('*'), preventDefault: true },
+      { key: 'Alt-Enter', run: link(false) },
+      { key: 'Mod-Alt-Enter', run: link(true) },
+      ...foldKeys.map((k) => ({ ...k, run: doc(k.run) })),
+    ]
+  }
+
+  destroy() {
+    this.over = true
+    this.now?.ed.destroy()
+    this.now = null
+  }
+}
+/** The editor of cells: `view.plugin(cells)`. */
+export const cells = ViewPlugin.fromClass(Cells)
+
+/** Escape closes the find bar first, as in the text. @param {View} view */
+function escape(view) {
+  const plugin = view.plugin(cells)
+  if (!plugin?.now?.ed.hasFocus) return false
+  return closeSearchPanel(view) || plugin.out(false, false)
+}
+
+// ── On the screen ──
+
+/** The cell at a place in the text, when it is in a table on the page. @param {View} view @param {number} pos */
+function tdAt(view, pos) {
+  const place = placeAt(view.state, pos)
+  return place && tdOf(view, place.found.from, place.r, place.c)
+}
+
+/**
+ * Where a place in the text is on the screen: its cell, when it is in a table.
+ * @param {View} view @param {number} pos @returns {{ top: number, bottom: number, left: number } | null}
+ */
+export const spotOf = (view, pos) => tdAt(view, pos)?.getBoundingClientRect() ?? view.coordsAtPos(pos)
+
+/** @param {View} view @param {HTMLElement} td @param {{ y: string, yMargin: number }} how */
+function reveal({ scrollDOM }, td, { y, yMargin }) {
+  const [box, at] = [scrollDOM.getBoundingClientRect(), td.getBoundingClientRect()]
+  const [over, under] = [at.top - box.top - yMargin, at.bottom - box.top - scrollDOM.clientHeight + yMargin]
+  const by = y === 'start' ? over : y === 'end' ? under : y === 'center' ? (over + under) / 2
+    // Of a cell higher than the screen the start.
+    : over < 0 || at.height > scrollDOM.clientHeight ? over : Math.max(0, under)
+  if (Math.abs(by) >= 1) scrollDOM.scrollTop += by
+  // A wide table scrolls by itself.
+  const scroll = /** @type {HTMLElement} */ (td.closest('.md-scroll'))
+  const [left, right] = [td.offsetLeft - scroll.scrollLeft, td.offsetLeft + td.offsetWidth - scroll.scrollLeft - scroll.clientWidth]
+  if (left < 0 || td.offsetWidth > scroll.clientWidth) scroll.scrollLeft += left
+  else if (right > 0) scroll.scrollLeft += right
+}
+
+/** A place in a table is asked to be seen: its row is, and not the whole table. */
+const toCell = EditorView.scrollHandler.of((view, range, how) => {
+  const td = tdAt(view, range.head)
+  if (td === null) return false
+  reveal(view, td, how)
+  return true
+})
+
+// ── From the text into a table ──
+
+/**
+ * A key at a table's edge enters it. Nothing of its lines is deleted from outside.
+ * @param {boolean} down @param {'line' | 'side' | 'delete'} by @returns {(view: View) => boolean}
+ */
+const into = (down, by) => (view) => {
+  const { state } = view
+  const { main, ranges } = state.selection
+  if (!main.empty || ranges.length > 1 || !canType(state)) return false
+  const line = state.doc.lineAt(main.head)
+  if (by !== 'line' && main.head !== (down ? line.to : line.from)) return false
+  if (by === 'line') {
+    const to = view.moveVertically(main, down).head
+    if (to >= line.from && to <= line.to && to !== main.head) return false
+  }
+  let next = down ? line.to + 1 : line.from - 1
+  // The empty line below a table keeps the text there out of it.
+  if (by === 'delete' && !down && /\S/.test(line.text) && next > 0 && state.doc.lineAt(next).length === 0) next--
+  const found = next < 0 || next > state.doc.length ? null : foundAt(state, next)
+  if (found === null || foundAt(state, main.head) !== null) return false
+  const table = tableOf(state, found)
+  const last = down || by === 'line' ? 0 : table.width - 1
+  return view.plugin(cells)?.open(found, down ? 0 : table.rows.length - 1, last, down ? 'start' : 'end') ?? false
+}
+/** The same by the side of the screen: in a line from right to left the arrows go the other way. @param {boolean} right */
+const aside = (right) => (/** @type {View} */ view) =>
+  into(right === (view.textDirectionAt(view.state.selection.main.head) === Direction.LTR), 'side')(view)
+
+/** Tables, drawn, with cells that are typed in. */
+export const drawnTables = () => [
+  tables,
+  cells,
+  apart,
+  toCell,
+  EditorView.updateListener.of((u) => u.view.plugin(cells)?.after(u)),
+  EditorView.domEventObservers({
+    // Not at once: the press that brought the keys says a moment later where the caret goes.
+    focus: (_, view) => void queueMicrotask(() => view.plugin(cells)?.settle()),
+  }),
+  Prec.highest(keymap.of([
+    { key: 'ArrowDown', run: into(true, 'line') },
+    { key: 'ArrowUp', run: into(false, 'line') },
+    { key: 'ArrowRight', run: aside(true) },
+    { key: 'ArrowLeft', run: aside(false) },
+    { key: 'Backspace', run: into(false, 'delete') },
+    { key: 'Delete', run: into(true, 'delete') },
+    // The SDK's editor hears this key before a cell does.
+    { key: 'Escape', run: escape },
+  ])),
+]

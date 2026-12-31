@@ -51,8 +51,9 @@ html, body { height: 100%; }
   #text { --wide: 58px; --narrow: 26px; }
 }
 
-/* The text as it is drawn (`live/`): what a line is, by its class. */
-#text > .cm-editor > .cm-scroller > .cm-content > .cm-line {
+/* The text as it is drawn (`live/`): what a line is, by its class. A table (`tables/`) is in the same quotes, lists and callouts, and has
+   the same pieces in its cells. */
+#text > .cm-editor > .cm-scroller > .cm-content > :is(.cm-line, .md-table) {
   /* A line whose marks all hang beside it is as high as one with words. */
   &[class*='md-'] {
     position: relative; box-sizing: content-box; min-height: 1lh;
@@ -217,6 +218,34 @@ html, body { height: 100%; }
   /* One that comes at once shows no box before it. */
   .md-late { animation: md-late .1s .3s both; }
 }
+
+/* A table: its cells are typed in where they are. */
+#text > .cm-editor > .cm-scroller > .cm-content > .md-table {
+  --over: 4px; --under: 12px; cursor: default;
+  padding-inline: calc(var(--before) + var(--in, 0px)) calc(var(--after) + var(--out, 0px));
+  .md-scroll { width: fit-content; max-width: 100%; box-sizing: border-box; overflow-x: auto; border: 1px solid var(--al-border-strong);
+    border-radius: var(--al-radius-m); }
+  .md-scroll:focus-visible { outline: 2px solid var(--al-focus); outline-offset: 1px; }
+  table { position: relative; border-collapse: collapse; font-size: 13.5px; line-height: 1.5; color: var(--al-fg); }
+  :is(th, td) { padding: 0; min-width: 88px; border: 0 solid var(--al-border); border-width: 0 1px 1px 0; vertical-align: top;
+    text-align: start; }
+  :is(th, td):last-child { border-right: 0; }
+  tbody tr:last-child td, thead:has(+ tbody:empty) th { border-bottom: 0; }
+  th { font-weight: 650; background: var(--al-surface-3); }
+  .md-cell, .md-on .cm-content { min-height: 1.5em; padding: 6px 11px; white-space: pre-wrap; overflow-wrap: break-word;
+    word-break: normal; }
+  .md-on { cursor: text; }
+  .md-on:focus-within { box-shadow: inset 0 0 0 2px var(--al-focus); border-radius: 3px; }
+  > .md-marks { position: absolute; inset-inline: 0; top: calc(var(--box-over, 0px) + 9px); }
+  /* The cell's editor looks as the cell. */
+  .cm-editor { height: auto; color: inherit; background: none; outline: none; }
+  .cm-scroller { overflow: visible; font: inherit; line-height: inherit; }
+  .cm-content { min-width: 0; caret-color: var(--al-fg); }
+  .cm-line { padding: 0; }
+}
+#text > .cm-editor[data-mode='live'] .md-table :is(th, td) { cursor: text; }
+/* What is selected in a cell is drawn there. */
+#text > .cm-editor.md-in-table > .cm-scroller > :is(.cm-selectionLayer, .cm-cursorLayer) { display: none; }
 @keyframes md-late { from { visibility: hidden; } }
 
 /* A letter goes a little below its line, which cuts off what is too long. */

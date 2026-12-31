@@ -112,7 +112,7 @@ export function addressOf(state, node) {
 export function linkAt(state, pos, side) {
   let found = null
   for (let n = /** @type {Node | null} */ (syntaxTree(state).resolveInner(pos, side)); n !== null; n = n.parent) {
-    if (RAW.has(n.name)) return null
+    if (RAW.has(n.name) && n.name !== 'Table') return null
     const address = addressOf(state, n)
     if (address !== null) found = { from: n.from, to: n.to, address, shows: n.name === 'Image' }
   }

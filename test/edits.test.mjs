@@ -5,8 +5,8 @@ import { test } from 'node:test'
 import * as sdk from '/sdk/1/editor.js'
 import { stateOf } from '../testkit/node.mjs'
 import {
-  addColumn, addRow, alignColumn, deleteColumn, deleteRow, fromSource, lineUp, moveColumn, moveRow, setCell, tableAt, tableFromCells,
-  tableFromHeader, toSource, widthOf,
+  addColumn, addRow, alignColumn, around, deleteColumn, deleteRow, endOf, fromSource, lineUp, mended, moveColumn, moveRow, readLines,
+  sameCell, setCell, tableAt, tableFromCells, tableFromHeader, toSource, widthOf,
 } from '../view/tables/edits.js'
 
 const { syntaxTree } = sdk.language
@@ -387,4 +387,65 @@ test('any edit of any table gives a table with the cells one expects, and leaves
   }
   assert.equal(names.size, 9)
   assert.ok(count > 2500, `${count} tables`)
+})
+
+test('the lines alone give the same table as the parser', async () => {
+  let count = 0
+  for (let seed = 1; seed <= 3000; seed++) {
+    const text = anyTable(chance(seed * 104_729))
+    const { state, table } = await read(text)
+    if (table === null) continue
+    count++
+    assert.deepEqual(readLines(state, table.from, table.to), table, text)
+  }
+  assert.ok(count > 1000)
+  const { state, table } = await read('| a |\n|---|\n| b |\n')
+  assert.equal(readLines(state, table.rows[1].from, table.to), null)
+})
+
+test('a text that is typed at the place of any cell is that cell’s, with what comes around it', async () => {
+  for (let seed = 1; seed <= 4000; seed++) {
+    const luck = chance(seed * 15_485_863)
+    const text = anyTable(luck)
+    const { state, table } = await read(text)
+    if (table === null) continue
+    const [r, c] = [luck.next(table.rows.length), luck.next(table.width)]
+    const typed = `${luck.one(WORDS)}${luck.one(['', ' ', '|', '\n', 'x'])}`
+    const source = mended(typed).reduceRight((t, m) => t.slice(0, m.from) + m.insert + t.slice(m.to), typed)
+    assert.deepEqual(mended(source), [], typed)
+    const row = table.rows[r]
+    const cell = row.cells[c]
+    const [from, to] = cell ? [cell.from, cell.to] : [endOf(row), endOf(row)]
+    const more = around(table, r, c, source)
+    const changes = [{ from: row.from, insert: more.start }, { from, to, insert: more.before + source + more.after }]
+    const result = state.update({ changes }).state.doc.toString()
+    const now = await read(result)
+    const said = `${seed}: ${JSON.stringify(typed)} at ${r},${c}\n${text}\n=>\n${result}`
+    assert.ok(now.table, said)
+    assert.deepEqual(grid(now.table), grid(table).map((x, y) => (y === r ? x.with(c, source.trim()) : x)), said)
+  }
+})
+
+test('a cell is found again in a table that another program wrote anew', async () => {
+  const was = '| Name | Work | Notes |\n|---|---|---|\n| Alpha | 1 | a |\n| Beta | 2 | b |\n| Beta | 2 | b |'
+  const table = [
+    // The same table; a row above; the last of two rows that are the same; its own text and another one in its row changed.
+    [was, 1, 1, [1, 1]],
+    [was.replace('| Alpha', '| New | 1 | x |\n| Alpha'), 1, 1, [2, 1]],
+    [was.replace('| Alpha', '| New | 1 | x |\n| Alpha'), 3, 0, [4, 0]],
+    [was.replace('Alpha | 1 | a', 'Alpha | 7 | z'), 1, 1, [1, 1]],
+    // Rows in another order, a column before it, one that is gone, a header with another name, and the header itself.
+    ['| Name | Work | Notes |\n|---|---|---|\n| Beta | 2 | b |\n| Alpha | 1 | a |', 1, 2, [2, 2]],
+    ['| Id | Name | Work | Notes |\n|---|---|---|---|\n| 1 | Alpha | 1 | a |\n| 2 | Beta | 2 | b |', 1, 1, [1, 2]],
+    ['| Name | Notes |\n|---|---|\n| Alpha | a |\n| Beta | b |', 1, 1, null],
+    [was.replace('Work', 'Days'), 2, 1, [2, 1]],
+    [was.replace('Name', 'Title'), 0, 0, [0, 0]],
+    // Its row is gone: no other one is taken for it.
+    [was.replace('| Alpha | 1 | a |\n', ''), 1, 1, null],
+  ]
+  const old = (await read(was)).table
+  for (const [text, r, c, want] of table) {
+    const at = sameCell(old, r, c, (await read(text)).table)
+    assert.deepEqual(at && [at.r, at.c], want, `${r},${c} in\n${text}`)
+  }
 })

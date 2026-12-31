@@ -4,8 +4,8 @@ import { createServer, type Server } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { readdirSync } from 'node:fs'
 import { join } from 'node:path'
-import { button, Loft } from './markdown.ts'
-import { expect, shown, test, text, topTab, type FrameLocator, type Page } from './agentloft.ts'
+import { alone, button, click, Loft } from './markdown.ts'
+import { expect, shown, test, text, topTab, type Page } from './agentloft.ts'
 
 let loft: Loft
 let site: Server
@@ -28,19 +28,6 @@ test.afterAll(async () => {
 
 /** 2 by 3 pixels. */
 const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAIAAAADCAIAAAA2iEnWAAAAEUlEQVR4nGP4z8DwH4QZYAwAR8oH+XHQpLUAAAAASUVORK5CYII=', 'base64')
-const alone = (ms: number) => new Promise((r) => setTimeout(r, ms))
-/** A click as a hand makes it, by the mouse alone and as long as a hand's: WebKit tells the window of no shorter one, which then asks. */
-async function click(page: Page, words: string, where: FrameLocator = shown(page)) {
-  const at = where.locator('.md-link', { hasText: words }).first()
-  await expect(at).toBeVisible()
-  const box = (await at.boundingBox())!
-  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2)
-  await page.mouse.down()
-  await alone(70)
-  await page.mouse.up()
-  // Who looks into the page right after makes one more act of it.
-  await alone(300)
-}
 /** agentloft asks the person whether the page may open something. */
 const question = (page: Page) => page.locator('.pnotices .pask')
 const pages = async (p: Awaited<ReturnType<Loft['project']>>) => {

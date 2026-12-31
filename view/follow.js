@@ -20,7 +20,7 @@ const { forceParsing } = sdk.language
 /** As CodeMirror tells it, whose keys these stand beside. */
 export const mac = /Mac|iP(hone|[oa]d)/.test(navigator.platform)
 /** The key that opens beside this file. @param {MouseEvent | KeyboardEvent} e */
-const beside = (e) => (mac ? e.metaKey : e.ctrlKey)
+export const beside = (e) => (mac ? e.metaKey : e.ctrlKey)
 /** How far a hand moves in a click, in pixels. */
 const STILL = 4
 
@@ -76,7 +76,7 @@ export function follow(view, to, spot, split, address) {
  * Follows the link at `pos`; false when there is none.
  * @param {View} view @param {number} pos @param {-1 | 1} side @param {boolean} split @param {Spot | null} spot
  */
-function followAt(view, pos, side, split, spot = view.coordsAtPos(pos)) {
+export function followAt(view, pos, side, split, spot = view.coordsAtPos(pos)) {
   const { address, shows } = linkAt(view.state, pos, side) ?? {}
   const to = address && meaningOf(address.text, address.bare)
   // A picture that is drawn has nothing to open; one from the web is only told of.

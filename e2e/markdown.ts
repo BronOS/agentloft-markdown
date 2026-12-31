@@ -3,7 +3,7 @@
 import { cpSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { PLUGIN } from '../testkit/agentloft.mjs'
-import type { Daemon, FileInfo, Page, PluginInfo } from './agentloft.ts'
+import type { Daemon, FileInfo, FrameLocator, Page, PluginInfo } from './agentloft.ts'
 import { ctrlKeysEverywhere, expect, freshProject, linkAndApprove, paneOf, shown, signIn, startDaemon, text } from './agentloft.ts'
 
 /** One daemon for a spec file, with the plugin linked to it. */
@@ -63,3 +63,17 @@ export class Loft {
 
 /** A button of the plugin's page in front. */
 export const button = (page: Page, name: string) => shown(page).getByRole('button', { name, exact: true })
+
+export const alone = (ms: number) => new Promise((r) => setTimeout(r, ms))
+/** A click on a link as a hand makes it, by the mouse alone and as long as a hand's: WebKit tells the window of no shorter one, which then asks. */
+export async function click(page: Page, words: string, where: FrameLocator = shown(page)) {
+  const at = where.locator('.md-link', { hasText: words }).first()
+  await expect(at).toBeVisible()
+  const box = (await at.boundingBox())!
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2)
+  await page.mouse.down()
+  await alone(70)
+  await page.mouse.up()
+  // Who looks into the page right after makes one more act of it.
+  await alone(300)
+}

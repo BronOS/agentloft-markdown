@@ -16,6 +16,8 @@ in `docs/plans/`. It needs agentloft 0.12.0.
   and what is deleted out of the marks at the edge of a line. `blocks.js` has code, callouts and the properties at the top, `headings.js`
   the document's headings and what is folded, `still.js` keeps the caret's line in place when the parser comes to the text around it.
   `refs.js` finds the address of a link or a picture, also one that stands on a line of its own (`[id]: address`).
+- `view/tables/`: `found.js` knows every table of the text and draws it in place of its lines, `drawn.js` is what one sees of it, `cells.js`
+  the one cell that is typed in, with an editor of its own.
 - `view/tables/edits.js`: a table read out of the text, and its edits as plain functions: changes out, no page. An outer pipe is added only
   where the row would be no row without it. `test/edits.test.mjs` tries thousands of random tables; after a change there run it once with
   many more (`seed <= 200000`, half a minute).
@@ -47,6 +49,10 @@ daemon built.
   task 12.
 - **A block is as high with the caret in it as without.** It is a box out of its lines' own boxes, never a piece in place of them; its
   fences are always there, thin as the box's edge, and only their characters come and go (`test/page/blocks.mjs`).
+- A cell's change goes into the document first, and the cell takes it only when the document did: undo, the guard of a text that is only
+  read and a change on disk are the document's alone. Which cell is open says the document's selection. The open cell's element is never moved on
+  the page while the table changes around it, or Safari loses the caret. Whatever is typed, the table keeps its shape and its other cells
+  (`test/page/cells.mjs`, a random test among them).
 - A key costs no more in a file of 10,000 lines than in a short one (`test/page/budget.mjs`): what runs with each key looks at the screen,
   not at the whole tree.
 - A button that asks agentloft for something (Copy, a link) must let the press bring the keys into the page when they are elsewhere: a click

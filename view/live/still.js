@@ -2,6 +2,7 @@
 // a heading is higher than the text it was until then. When the caret is not in sight the editor itself keeps the first line there.
 
 import * as sdk from '/sdk/1/editor.js'
+import { spotOf } from '../tables/cells.js'
 
 const { EditorView, ViewPlugin } = sdk.view
 const { syntaxTree } = sdk.language
@@ -14,7 +15,7 @@ export const still = ViewPlugin.define((view) => {
   const look = () => view.requestMeasure({
     key: still,
     read(v) {
-      const [at, box] = [v.coordsAtPos(v.state.selection.main.head), v.scrollDOM.getBoundingClientRect()]
+      const [at, box] = [spotOf(v, v.state.selection.main.head), v.scrollDOM.getBoundingClientRect()]
       seen = at === null ? null : { y: at.top - box.top, scrolled: v.scrollDOM.scrollTop }
     },
   })
@@ -52,7 +53,7 @@ export const still = ViewPlugin.define((view) => {
 export function inPlace(view, change) {
   const { top, bottom } = view.scrollDOM.getBoundingClientRect()
   const topOf = (/** @type {number} */ pos) => {
-    const at = view.coordsAtPos(pos)
+    const at = spotOf(view, pos)
     return at !== null && at.top >= top && at.top < bottom ? at.top : null
   }
   let pos = view.state.selection.main.head

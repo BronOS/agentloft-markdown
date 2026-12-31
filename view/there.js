@@ -6,6 +6,7 @@ import { RAW } from './live/blocks.js'
 import { propertiesEnd } from './live/lines.js'
 import { addressOf } from './live/refs.js'
 import { meaningOf } from './links.js'
+import { tables } from './tables/found.js'
 
 const { Facet, StateEffect, StateField } = sdk.state
 const { ViewPlugin } = sdk.view
@@ -43,16 +44,18 @@ const PATHS = 200
 const SOON_MS = 60
 
 /** The files that links and pictures on the screen name. @param {View} view */
-function named({ state, visibleRanges }) {
+function named({ state, viewport, visibleRanges }) {
   /** @type {Set<string>} */
   const out = new Set()
   const top = propertiesEnd(state)
-  for (const { from, to } of visibleRanges) {
+  // Tables are drawn in place of their lines, which the editor does not count as seen.
+  const drawn = state.field(tables, false)?.list.filter((t) => t.to > viewport.from && t.from < viewport.to) ?? []
+  for (const { from, to } of [...visibleRanges, ...drawn]) {
     syntaxTree(state).iterate({
       from,
       to,
       enter(n) {
-        if (RAW.has(n.name)) return false
+        if (RAW.has(n.name)) return n.name === 'Table'
         if (n.from < top || (n.name !== 'Link' && n.name !== 'Image')) return true
         const address = addressOf(state, n.node)
         const means = address && meaningOf(address.text)

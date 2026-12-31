@@ -89,6 +89,29 @@ export function readTable(state, node) {
   return { from: node.from, to: node.to, rows, rule, align: rule.cells.map((c) => sideOf(c.text)), width: rule.cells.length }
 }
 
+/**
+ * The same by the lines alone, for a table that is known and that the parser has not come to again after a change: a busy computer reads a
+ * long text in parts. Null when these lines are none.
+ * @param {State} state @param {number} head where the header begins @param {number} last a place in the last line @returns {Table | null}
+ */
+export function readLines(state, head, last) {
+  const { doc } = state
+  const [header, end] = [rowAt(state, head), doc.lineAt(last).number]
+  /** @type {Row[]} */
+  const rows = []
+  for (let n = doc.lineAt(head).number + 1; n <= end; n++) {
+    const line = doc.line(n)
+    const row = rowAt(state, line.from + /** @type {RegExpExecArray} */ (/^[\s>]*/.exec(line.text))[0].length)
+    if (row.text === '') return null
+    rows.push(row)
+  }
+  const rule = rows.shift()
+  if (rule === undefined || rule.cells.length === 0 || rule.cells.length !== header.cells.length) return null
+  if (rule.cells.some((c) => !/^:?-+:?$/.test(c.text))) return null
+  const align = rule.cells.map((c) => sideOf(c.text))
+  return { from: head, to: rows.at(-1)?.to ?? rule.to, rows: [header, ...rows], rule, align, width: rule.cells.length }
+}
+
 /** The table on the line of `pos`. @param {State} state @param {number} pos @returns {Table | null} */
 export function tableAt(state, pos) {
   const line = state.doc.lineAt(pos)
@@ -122,6 +145,20 @@ export function toSource(text) {
 /** What a cell's source says, for where it is read as words. @param {string} source */
 export function fromSource(source) {
   return source.replace(/\\([^])|<br[ \t]*\/?>/gi, (m, next) => (next === undefined ? '\n' : next === '|' ? '|' : m))
+}
+
+/**
+ * What a cell cannot hold as it is, as changes of its source: a pipe gets its `\`, a line break becomes `<br>`.
+ * @param {string} source @returns {Change[]}
+ */
+export function mended(source) {
+  /** @type {Change[]} */
+  const out = []
+  for (const { 0: all, 1: slash = '', 2: end, index } of source.matchAll(/(\\?)(\r\n?|\n)|\\[^]|\|/g)) {
+    if (end !== undefined) out.push({ from: index + slash.length, to: index + all.length, insert: slash === '' ? '<br>' : ' <br>' })
+    else if (all === '|') out.push({ from: index, to: index, insert: '\\' })
+  }
+  return out
 }
 
 // ── Writing a row ──
@@ -268,6 +305,90 @@ export function setCell(table, r, c, text) {
   // What was the first word of its line may not begin one any more.
   const opens = c === 0 && !row.open && !PLAIN.test(now)
   return write(row, slots, { whole: r === 0, open: row.open || opens })
+}
+
+/**
+ * What has to come around a cell for it to hold `text`, when the text itself is typed at its place: the pipes that its row lacks, and the
+ * cells that a short row does not have. A cell that is not there yet has its place at `at`.
+ * @param {Table} table @param {number} r @param {number} c @param {string} text @returns {{ start: string, before: string, after: string }}
+ *   `start` goes to the row's first place, `before` and `after` right around the cell
+ */
+export function around(table, r, c, text) {
+  const row = /** @type {Row} */ (table.rows[r])
+  const { cells } = row
+  if (c >= cells.length) {
+    const closed = row.close || cells.length === 0
+    const alone = !row.open && !closed && cells.length === 1 && BARE.test(cells[0]?.text ?? '')
+    return { start: alone ? '| ' : '', before: `${closed ? '' : ' |'}${'  |'.repeat(c - cells.length)} `, after: ' |' }
+  }
+  const cell = /** @type {Cell} */ (cells[c])
+  const last = c === cells.length - 1 && !row.close
+  const [opens, closes] = [c === 0 && !row.open && !PLAIN.test(text), last && text.trim() === '']
+  // Without a space the `\` at the end of the text would take the pipe.
+  const room = !last && escapes(text) && cell.to === cell.end
+  return { start: '', before: opens ? '| ' : '', after: closes ? ' |' : room ? ' ' : '' }
+}
+
+/** Where the text of a cell goes that its row does not have yet. @param {Row} row */
+export const endOf = ({ from, text, close, cells }) => {
+  const last = cells.at(-1)
+  if (last === undefined) return from + text.indexOf('|') + 1
+  return close ? last.end + 1 : last.to
+}
+
+/**
+ * The cell again in a table that another program wrote anew; null when it is not there any more. A row is known by its other cells, a
+ * column by its header.
+ * @param {Table} was @param {number} r @param {number} c @param {Table} now @returns {{ r: number, c: number } | null}
+ */
+export function sameCell(was, r, c, now) {
+  const texts = (/** @type {Table} */ t) => t.rows.map((row) => Array.from({ length: t.width }, (_, i) => row.cells[i]?.text ?? ''))
+  const [old, all] = [texts(was), texts(now)]
+  const [heads, names] = [old[0] ?? [], all[0] ?? []]
+  /** Where each column is now, -1 without one. */
+  const to = heads.map((name, i) => {
+    if (names[i] === name || (heads.length === names.length && !names.includes(name))) return i
+    return name === '' ? -1 : names.indexOf(name)
+  })
+  const column = to[c] ?? -1
+  if (column < 0) return null
+  if (r === 0) return { r, c: column }
+  const mine = old[r] ?? []
+  // A row by the columns that both tables have.
+  const key = (/** @type {(string | undefined)[]} */ row) => JSON.stringify(row)
+  const then = (/** @type {string[]} */ row) => key(row.filter((_, x) => (to[x] ?? -1) >= 0))
+  const here = (/** @type {string[]} */ row) => key(to.filter((x) => x >= 0).map((x) => row[x]))
+  // As many rows as before have its words: it is the same one of them.
+  /** @param {string[][]} rows @param {(row: string[]) => string} by */
+  const like = (rows, by) => rows.flatMap((row, y) => (y > 0 && by(row) === then(mine) ? [y] : []))
+  const [twins, found] = [like(old, then), like(all, here)]
+  if (twins.length === found.length) return { r: found[twins.indexOf(r)] ?? r, c: column }
+  /** The rows that are other ones of before. @type {Map<string, number>} */
+  const others = new Map()
+  old.forEach((row, i) => {
+    if (i === 0 || i === r) return
+    const k = then(row)
+    others.set(k, (others.get(k) ?? 0) + 1)
+  })
+  let [best, at] = [0, -1]
+  all.forEach((row, i) => {
+    if (i === 0) return
+    const k = here(row)
+    const left = others.get(k) ?? 0
+    const exact = k === then(mine)
+    if (left > 0 && !exact) return void others.set(k, left - 1)
+    let score = exact ? 1000 : 0
+    let empty = true
+    to.forEach((x, y) => {
+      if (y === c || x < 0) return
+      if (row[x] !== '' || mine[y] !== '') empty = false
+      if (row[x] !== '' && row[x] === mine[y]) score++
+    })
+    // Nothing to know it by: then it is the one that is not another one's.
+    if (empty && (row[column] === mine[c] || all.length === old.length)) score += .5
+    if (score > best || (score === best && score > 0 && Math.abs(i - r) < Math.abs(at - r))) [best, at] = [score, i]
+  })
+  return at < 0 ? null : { r: at, c: column }
 }
 
 // ── Rows ──

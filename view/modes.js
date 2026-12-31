@@ -7,6 +7,7 @@ import { drawnText, ticked, ticks } from './live/draw.js'
 import { folded } from './live/headings.js'
 import { refs } from './live/refs.js'
 import { pictures } from './pictures.js'
+import { cells, spotOf } from './tables/cells.js'
 import { known, theFile } from './there.js'
 
 const { Compartment, EditorState, Facet, Prec, Transaction } = sdk.state
@@ -70,14 +71,14 @@ export function showAs(view, mode) {
   const { scrollTop } = view.scrollDOM
   const { top, bottom } = view.scrollDOM.getBoundingClientRect()
   const caret = view.state.selection.main.head
-  const at = view.coordsAtPos(caret)
+  const at = spotOf(view, caret)
   const seen = at !== null && at.top >= top && at.bottom <= bottom
   const { left } = view.contentDOM.getBoundingClientRect()
   const pos = seen ? caret : view.posAtCoords({ x: left, y: top + view.defaultLineHeight / 2 }, false)
-  const y = (seen ? at : view.coordsAtPos(pos))?.top ?? top
+  const y = (seen ? at : spotOf(view, pos))?.top ?? top
   // Who is at the very top stays there: the first line does not begin at the same height in each mode.
   const to = EditorView.scrollIntoView(pos, scrollTop > 0 ? { y: 'start', yMargin: y - top } : { y: 'nearest' })
-  const typing = view.hasFocus
+  const typing = view.hasFocus || view.plugin(cells)?.now?.ed.hasFocus
   view.dispatch({ effects: [box.reconfigure(only(mode)), to] })
   // An element that begins or ends to be typed in may lose the keys.
   if (typing && !view.hasFocus) view.focus()

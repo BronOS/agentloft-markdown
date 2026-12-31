@@ -10,6 +10,8 @@ import { drawMarks } from './marks.js'
 import { still } from './still.js'
 import { following } from '../follow.js'
 import { arrows } from '../pictures.js'
+import { drawnTables } from '../tables/cells.js'
+import { foundAt } from '../tables/found.js'
 import { asking, heard } from '../there.js'
 
 const { Annotation, EditorSelection, Facet, Prec, StateEffect } = sdk.state
@@ -54,6 +56,11 @@ export function drawn(state, parts, shown) {
   for (const { from, to } of parts) {
     for (let at = doc.lineAt(from).from; at <= to;) {
       const line = doc.lineAt(at)
+      const table = foundAt(state, line.from)
+      if (table !== null) {
+        at = table.to + 1
+        continue
+      }
       if (line.from < top) out.push(...attempt('a property', () => drawProperty(line, top, touched)))
       // What is folded has no line of its own on the screen: its last one would give its look to the heading's.
       else if (!isAway(state, line.from)) {
@@ -245,6 +252,8 @@ const typedOver = EditorView.domEventHandlers({
 export const drawnText = [
   // Last of all, so around the colours of the SDK and not cut up by them: one mark is one element.
   Prec.lowest(drawing),
+  // Before the other keys: beside a table they enter it.
+  drawnTables(),
   // Before the double click, which is about words.
   following,
   asking,
