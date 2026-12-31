@@ -156,6 +156,12 @@ const stand = {
     await measured()
     await new Promise((r) => setTimeout(r))
     await measured()
+    // A font is asked for when the first letters of it are laid out. Until it is there they have the sizes of another one, though nobody
+    // sees them, and a test that measures now and once more later finds that they moved.
+    const late = [...document.fonts].filter((f) => f.status === 'loading')
+    if (late.length === 0) return
+    await Promise.all(late.map((f) => f.loaded))
+    await measured()
   },
   /** The parser reads the text to its end now, and what it finds is drawn. By itself it stops early on a busy computer, and long before the
    * end of a long text. */

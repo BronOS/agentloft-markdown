@@ -61,6 +61,10 @@ export class Handles {
     this.drag = null
     /** The handle whose menu is open. @type {HTMLButtonElement | null} */
     this.open = null
+    /** Its menu: of one handle a second one may be open before one hears that the first is gone. @type {HTMLElement | null} */
+    this.shown = null
+    /** Where the mouse is, as far as the table heard of it. */
+    this.mouse = { x: -1, y: -1 }
     /** What the press that is a click now began as: a drag, or the end of an open menu. */
     this.spent = false
 
@@ -111,11 +115,16 @@ export class Handles {
 
     const near = (/** @type {Event} */ e) => {
       const td = e.target instanceof Element ? e.target.closest('td, th') : null
+      const still = e instanceof PointerEvent && !this.moved(e)
       if (td === null || this.drag !== null || this.open !== null) return
+      // The table moves under a mouse that lies still, and the browser says that it came to another cell. While the keys are on a handle
+      // it stays what it is: else the next key would be for another row.
+      if (still && this.buttons.some((b) => b === document.activeElement)) return
       const r = this.grid().findIndex((row) => row.some((x) => x === td))
       if (r >= 0) this.go({ r, c: /** @type {HTMLTableCellElement} */ (td).cellIndex })
     }
     dom.addEventListener('pointerover', near)
+    dom.addEventListener('pointermove', (e) => void this.moved(e))
     dom.addEventListener('focusin', near)
     this.scroll.addEventListener('scroll', () => this.place())
     // Also the first time, once the table is on the page.
@@ -130,6 +139,13 @@ export class Handles {
     this.sizes.disconnect()
     this.stop()
     if (this.open !== null) unpop()
+  }
+
+  /** Whether the mouse is at another place than it was. @param {PointerEvent} e */
+  moved({ clientX: x, clientY: y }) {
+    const { mouse } = this
+    this.mouse = { x, y }
+    return x !== mouse.x || y !== mouse.y
   }
 
   /** The table is another one now: what was begun was meant for the one before. */
@@ -272,12 +288,12 @@ export class Handles {
     handle.setAttribute('aria-expanded', 'true')
     this.around.classList.add('md-busy')
     this.open = handle
-    pop({ left, bottom }, handle.getAttribute('aria-label') ?? '', false, items, () => {
-      handle.setAttribute('aria-expanded', 'false')
-      // The other handle's menu came in its place, before one hears that this one is gone.
-      if (this.open !== handle) return
+    const menu = this.shown = pop({ left, bottom }, handle.getAttribute('aria-label') ?? '', false, items, () => {
+      if (this.shown === menu || this.open !== handle) handle.setAttribute('aria-expanded', 'false')
+      // Another menu came in its place, before one hears that this one is gone.
+      if (this.shown !== menu) return
       this.around.classList.remove('md-busy')
-      this.open = null
+      this.open = this.shown = null
       this.place()
       // The cell that had the keys closed when the menu took them: they go back to where the caret is.
       if (document.hasFocus() && (document.activeElement === null || document.activeElement === document.body)) this.view.focus()

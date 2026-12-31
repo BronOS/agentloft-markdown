@@ -237,6 +237,28 @@ test('all of it by the keys: to the handles, along them, into a menu and back', 
   await isOn(doc, '4,0')
 })
 
+test('a mouse that lies still takes no handle from the keys, whatever moves under it', async ({ doc }) => {
+  await doc.open(DOC)
+  await cell(doc, 2, 1).click()
+  await doc.press('ArrowDown', 'Mod+/', 'ArrowRight')
+  await isOn(doc, 'Row 3')
+  // The text above the table grows, and the row above comes under the mouse.
+  await doc.page.evaluate(async () => {
+    const heard = new Promise((r) => addEventListener('pointerover', (e) => e.target.closest('tr')?.rowIndex === 1 && r(undefined)))
+    const v = await globalThis.stand.view()
+    v.dispatch({ changes: { from: 0, insert: 'one\n' } })
+    await heard
+  })
+  await doc.drawn()
+  await isOn(doc, 'Row 3')
+  await doc.press('Tab')
+  await isOn(doc, '3,1')
+  // A mouse that moves has them again.
+  await doc.press('Mod+/')
+  await hover(doc, 1, 0)
+  await isOn(doc, 'Column: Name')
+})
+
 test('Alt and an arrow move the row, as they do a line of the text', async ({ doc }) => {
   await doc.open(DOC)
   await cell(doc, 1, 1).click()
