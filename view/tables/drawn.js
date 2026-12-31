@@ -523,8 +523,10 @@ export class Drawn extends WidgetType {
         dom.style.setProperty('--callout', `${callout.at}px`)
       }
       dom.style.setProperty('--in', `${indent}px`)
-      dom.style.backgroundImage = bars.map(() => 'var(--bar)').join(', ')
-      dom.style.backgroundPosition = bars.map((x) => `left calc(var(--before) + ${x}px) top 0`).join(', ')
+      if (bars.length > 0) {
+        dom.style.setProperty('--bars', bars.map(() => 'var(--bar)').join(', '))
+        dom.style.setProperty('--bars-at', bars.map((x) => `left calc(var(--before) + ${x}px) top 0`).join(', '))
+      }
       for (const { text, dot, at } of frame.marks) {
         const mark = make('span', dot ? 'md-hang md-item md-dot' : 'md-hang md-item md-seen')
         mark.textContent = text

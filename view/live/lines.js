@@ -234,6 +234,8 @@ export class Box extends WidgetType {
     const [out, box] = [document.createElement('span'), document.createElement('input')]
     out.className = 'md-hang md-box'
     box.type = 'checkbox'
+    // Safari goes by Tab only to what says so itself.
+    box.tabIndex = 0
     // The keys stay in the text; who comes with Tab ticks with Space.
     box.addEventListener('mousedown', (e) => e.preventDefault())
     box.addEventListener('change', () => this.tick?.(view, view.posAtDOM(out)))
@@ -286,8 +288,8 @@ export function drawLine(state, line, touched, tick) {
     indent > 0 || raw !== null ? `--in: ${indent + (raw === null ? 0 : PAD)}px` : '',
     callout !== null && callout.at > 0 ? `--callout: ${callout.at}px` : '',
     raw !== null && indent > 0 ? `--raw: ${indent}px` : '',
-    read.bars.length > 0 ? `background-image: ${read.bars.map(() => 'var(--bar)').join(', ')}` : '',
-    read.bars.length > 0 ? `background-position: ${read.bars.map((x) => `${side} calc(var(--before) + ${x}px) top 0`).join(', ')}` : '',
+    read.bars.length > 0 ? `--bars: ${read.bars.map(() => 'var(--bar)').join(', ')}` : '',
+    read.bars.length > 0 ? `--bars-at: ${read.bars.map((x) => `${side} calc(var(--before) + ${x}px) top 0`).join(', ')}` : '',
   ].filter(Boolean).join('; ')
   out.push(Decoration.line({
     class: names.join(' '),

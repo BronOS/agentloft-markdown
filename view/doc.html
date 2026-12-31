@@ -10,14 +10,15 @@
   </head>
   <body>
     <main id="page">
+      <!-- Safari goes by Tab only to buttons that say so themselves. -->
       <div id="tools" hidden>
         <div class="seg" role="group" aria-label="Show as">
-          <button type="button" data-to="live" aria-pressed="false" title="Read and type">Live</button>
-          <button type="button" data-to="source" aria-pressed="false" title="The Markdown itself">Source</button>
-          <button type="button" data-to="reading" aria-pressed="false" title="Only to read">Reading</button>
+          <button type="button" tabindex="0" data-to="live" aria-pressed="false" title="Read and type">Live</button>
+          <button type="button" tabindex="0" data-to="source" aria-pressed="false" title="The Markdown itself">Source</button>
+          <button type="button" tabindex="0" data-to="reading" aria-pressed="false" title="Only to read">Reading</button>
         </div>
-        <button type="button" id="outline" class="al-icon" aria-label="Outline" title="Outline" aria-haspopup="menu" aria-expanded="false"
-          popovertarget="headings">
+        <button type="button" tabindex="0" id="outline" class="al-icon" aria-label="Outline" title="Outline" aria-haspopup="menu"
+          aria-expanded="false" popovertarget="headings">
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 6h12M8 12h12M8 18h12M4 6h.01M4 12h.01M4 18h.01" /></svg>
         </button>
         <div id="headings" class="al-menu" popover data-place="end" role="menu" aria-label="Outline" tabindex="-1"></div>

@@ -144,6 +144,7 @@ export class Corner extends WidgetType {
     out.className = 'md-corner'
     name.textContent = this.language
     copy.type = 'button'
+    copy.tabIndex = 0
     copy.className = 'al-ghost al-small'
     copy.textContent = 'Copy'
     // Its word changes when it is done.

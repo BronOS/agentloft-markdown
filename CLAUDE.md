@@ -33,6 +33,7 @@ in `docs/plans/`. It needs agentloft 0.12.0.
 - `view/paste.js`: what is pasted: cells of a sheet or a page as a table, an address over words as a link, only text into a cell.
   `saving.js`: pictures that are pasted or dropped, saved by agentloft first and linked then.
 - `view/outline.js`: the outline, a menu of the headings. `menu.js` has the keys of a menu, and the small one beside a word.
+- `view/big.js`: which text opens in Source by itself, since Live would be slow with it. `doc.js` says why above the text, with a button.
 - `backend/main.ts`: nothing to do; a plugin must have one.
 - `test/*.test.mjs`: plain functions, in Node (`testkit/node.mjs` lets a module of `view/` that imports the SDK's editor run there, and
   `stateOf` gives a parsed document). `test/page/`: the page by itself. `test/bytes/`: the "no byte changes" run.
@@ -48,7 +49,8 @@ daemon built.
 - `node scripts/test.mjs`: plain functions, lint, types.
 - `node scripts/test.mjs page [file] [chromium|webkit] [-g "words"]`: both engines at once when none is named.
 - `node scripts/test.mjs bytes [chromium|webkit]`: about a minute for both. After any change of what is drawn.
-- `node scripts/test.mjs e2e [file] [chromium|webkit] [-g "words"]`: only for what core alone can answer (saving, keys, links, pictures, notes).
+- `node scripts/test.mjs e2e [file] [chromium|webkit] [-g "words"]`: only for what core alone can answer (saving, keys, links, pictures,
+  notes).
 
 ## Rules
 
@@ -59,25 +61,32 @@ daemon built.
 - **A block is as high with the caret in it as without.** It is a box out of its lines' own boxes, never a piece in place of them; its
   fences are always there, thin as the box's edge, and only their characters come and go (`test/page/blocks.mjs`).
 - A cell's change goes into the document first, and the cell takes it only when the document did: undo, the guard of a text that is only
-  read and a change on disk are the document's alone. Which cell is open says the document's selection. The open cell's element is never moved on
-  the page while the table changes around it, or Safari loses the caret. Whatever is typed, the table keeps its shape and its other cells
-  (`test/page/cells.mjs`, a random test among them).
+  read and a change on disk are the document's alone. Which cell is open says the document's selection. The open cell's element is never
+  moved on the page while the table changes around it, or Safari loses the caret. Whatever is typed, the table keeps its shape and its
+  other cells (`test/page/cells.mjs`, a random test among them).
 - Whatever the person changes beside a table, the table stays as it is: `kept` in `view/tables/found.js` looks at what the change leaves,
   and no list of keys does (`test/page/rules.mjs`). A deletion spares the lines between them, and anything else gets an empty line there.
   What is selected in a drawn table is one cell's or all of the table, so that one sees it (`heldIn`).
   An arrow never changes the file: a line beside a table at the file's edge is made by ⌘Enter or a click there.
 - A key costs no more in a file of 10,000 lines than in a short one (`test/page/budget.mjs`): what runs with each key looks at the screen,
   not at the whole tree.
+- A text over 5,000,000 letters or with a table of more than 5,000 cells opens in Source (`test/page/big.mjs`). Both limits are measured,
+  the numbers are in `view/big.js`: measure again before you change one. That choice is never kept, and what the person chose for the file
+  before comes first.
+- Everybody's page (`test/page/access.mjs`, on one document that has everything): words stand out 4.5 to 1 and signs 3 to 1 in each theme,
+  so on a tint the accent is `--on-soft`; what a background or a shadow says has an outline in `forced-colors`; nothing is cut off at 320
+  pixels; each control has a name, a ring and `tabindex`, without which Safari passes buttons by; Escape and then Tab leaves the text.
 - A button that asks agentloft for something (Copy, a link) must let the press bring the keys into the page when they are elsewhere: a click
   without them does not count as one, and agentloft asks the person first.
 - A document may come from anybody. `meaningOf` in `view/links.js` alone decides what an address means, and its table is
   `test/links.test.mjs`: what it does not know is no link and stays as it is written. Words of a document reach the page only as text, and
   nothing in the page asks the web: a picture from there is a box (`test/page/pictures.mjs`).
 - What is on the clipboard may come from anybody too: its HTML is read by `DOMParser` alone, never put into the page, and only words
-  leave it (`test/page/paste.mjs`). What is not plainly a table of cells goes in as plain text (text with tabs always, since it may be code),
-  and ⌘⇧V always does.
+  leave it (`test/page/paste.mjs`). What is not plainly a table of cells goes in as plain text (text with tabs always, since it may be
+  code), and ⌘⇧V always does.
 - A picture is in the text only once it is saved, at the place where it was pasted, wherever that is by then, along with its row or column
-  and behind those that were pasted there before it. An undo before that takes it back, after all that was done since. In a test on a real window nobody looks into it before agentloft's question is there: WebKit counts that as an act of the person's.
+  and behind those that were pasted there before it. An undo before that takes it back, after all that was done since. In a test on a real
+  window nobody looks into it before agentloft's question is there: WebKit counts that as an act of the person's.
 - A mark or a list is changed only in a way that the parser reads as it was meant (`does` in `view/format.js`): random texts and lists in
   `test/keys.test.mjs` try it.
 - `view.file.openLink` is called right in the handler of the person's act, once an act. A link's title is its real address.

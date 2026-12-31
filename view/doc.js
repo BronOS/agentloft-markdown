@@ -5,6 +5,7 @@ import { view } from '/sdk/1/view.js'
 // As a namespace: see `modes.js`.
 import * as sdk from '/sdk/1/editor.js'
 import { keysIn } from './bar.js'
+import { tooBig } from './big.js'
 import { carrying } from './carry.js'
 import { mac } from './follow.js'
 import { press as format } from './format.js'
@@ -36,17 +37,26 @@ const file = /** @type {import('/sdk/1/view.js').OpenFile} */ (view.file)
 if (typeof file.picture === 'function') open()
 else tooOld()
 
-function tooOld() {
+/** @param {'alert' | 'status'} role @param {string} what @param {string} why */
+function noticeOf(role, what, why) {
   const notice = document.createElement('div')
-  notice.className = 'al-notice old'
-  notice.setAttribute('role', 'alert')
+  notice.className = 'al-notice'
+  notice.setAttribute('role', role)
   const words = document.createElement('div')
   words.className = 'al-notice-text'
-  const [what, how] = [document.createElement('b'), document.createElement('span')]
-  what.textContent = 'This plugin needs agentloft 0.12.0 or newer'
-  how.textContent = 'Update agentloft to see the file here. Until then “Open with…” above opens it in another editor.'
-  words.append(what, how)
+  for (const [tag, text] of [['b', what], ['span', why]]) {
+    const part = document.createElement(/** @type {string} */ (tag))
+    part.textContent = /** @type {string} */ (text)
+    words.append(part)
+  }
   notice.append(words)
+  return { notice, words }
+}
+
+function tooOld() {
+  const { notice } = noticeOf('alert', 'This plugin needs agentloft 0.12.0 or newer',
+    'Update agentloft to see the file here. Until then “Open with…” above opens it in another editor.')
+  notice.classList.add('old')
   page.replaceChildren(notice)
 }
 
@@ -56,18 +66,62 @@ function open() {
     for (const b of switches) b.setAttribute('aria-pressed', String(b.dataset.to === now.mode))
     heads.disabled = now.mode === 'source'
   }
-  const noted = carrying(file)
+  const chosen = typeof file.kept === 'object' && file.kept !== null
+  /** Why the file is shown as source, until the person shows it another way. @type {HTMLElement | null} */
+  let why = null
+  /** A text that Live is slow with is shown as source, unless they chose Live on the page before this one. It is their choice then too. */
+  const sized = new Proxy(file, {
+    get: (of, name) => (name !== 'text' ? Reflect.get(of, name) : async () => {
+      const got = await file.text()
+      const big = chosen ? null : tooBig(got)
+      // Before the editor has the text, so that none of it is drawn twice.
+      if (big !== null) asSource(big)
+      return got
+    }),
+  })
+  const noted = carrying(sized)
   const extensions = [modes(now.mode, file), noted.plugin, belowPanels]
   const editor = sdk.createEditor(text, { file: noted.file, lineNumbers: false, extensions })
 
   /** @param {Mode} mode */
   const show = (mode) => {
     if (mode === now.mode) return
+    why?.remove()
+    why = null
     now = next(now, mode)
     showAs(editor.view, mode)
     press()
     // For the page that comes when the connection was away. A window that is loaded anew starts in Live.
     file.keep(now)
+  }
+
+  /** @param {{ what: string, why: string }} big */
+  const asSource = (big) => {
+    now = next(now, 'source')
+    showAs(editor.view, 'source')
+    press()
+    const { notice, words } = noticeOf('status', big.what, big.why)
+    notice.dataset.tone = 'info'
+    notice.insertAdjacentHTML('afterbegin', '<svg class="al-i" viewBox="0 0 24 24" aria-hidden="true">'
+      + '<path d="M12 3a9 9 0 100 18 9 9 0 000-18zM12 11v6M12 7.5h.01" /></svg>')
+    const actions = document.createElement('div')
+    actions.className = 'al-notice-actions'
+    const live = document.createElement('button')
+    live.type = 'button'
+    live.tabIndex = 0
+    live.className = 'al-small'
+    live.textContent = 'Show it live'
+    live.addEventListener('click', () => {
+      show('live')
+      // The button that had the keys is gone.
+      editor.focus()
+    })
+    actions.append(live)
+    words.append(actions)
+    why = document.createElement('div')
+    why.className = 'why'
+    why.append(notice)
+    text.before(why)
   }
 
   for (const b of switches) {
@@ -88,6 +142,12 @@ function open() {
     e.stopPropagation()
     if (!e.repeat) show(other(now))
   }, { capture: true })
+  // The browser would look only for what is on the screen.
+  tools.addEventListener('keydown', (e) => {
+    if (e.key.toLowerCase() !== 'f' || e.shiftKey || e.altKey || e.metaKey !== mac || e.ctrlKey === mac) return
+    e.preventDefault()
+    sdk.search.openSearchPanel(editor.view)
+  })
   // The key is agentloft's left panel wherever this says no.
   file.onBold(() => {
     const cell = keysIn(editor.view)

@@ -9,7 +9,7 @@ import { parsedTo, tableAt } from './tables/edits.js'
 import { canType } from './tables/found.js'
 
 const { Prec, StateEffect } = sdk.state
-const { EditorView, ViewPlugin, keymap } = sdk.view
+const { Decoration, EditorView, ViewPlugin, keymap } = sdk.view
 const { isolateHistory } = sdk.commands
 
 /** @typedef {import('./live/lines.js').State} State */
@@ -262,6 +262,30 @@ class Insert {
 
 const insert = ViewPlugin.fromClass(Insert)
 
+/** An empty line that has the caret says what one can do there. It lies over the line, and nothing moves. */
+const HINT = Decoration.line({ class: 'md-hint' })
+const hint = ViewPlugin.fromClass(class {
+  /** @param {View} view */
+  constructor(view) {
+    this.decorations = this.on(view)
+  }
+
+  /** @param {import('/sdk/1/editor.js').view.ViewUpdate} u */
+  update(u) {
+    if (u.docChanged || u.selectionSet || u.focusChanged || u.viewportChanged) this.decorations = this.on(u.view)
+  }
+
+  /** @param {View} view */
+  on({ state, hasFocus, composing }) {
+    const { main, ranges } = state.selection
+    const line = state.doc.lineAt(main.head)
+    const empty = hasFocus && !composing && main.empty && ranges.length === 1 && /^[ \t>]*$/.test(line.text) && canType(state)
+    // Not in the properties, nor in code, where a `/` is only that.
+    const here = empty && line.from >= propertiesEnd(state) && readLine(state, line).kind === 'blank'
+    return here ? Decoration.set(HINT.range(line.from)) : Decoration.none
+  }
+}, { decorations: (p) => p.decorations })
+
 /** A key does something only while there is something to pick. @param {(menu: Insert) => void} run */
 const key = (run) => (/** @type {View} */ view) => {
   const menu = view.plugin(insert)
@@ -281,6 +305,7 @@ export const inserting = [
     { key: 'Escape', run: (view) => view.plugin(insert)?.close() ?? false },
   ])),
   insert,
+  hint,
   EditorView.contentAttributes.of((view) => {
     const menu = view.plugin(insert)
     if (!menu || menu.at === null) return null

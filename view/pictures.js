@@ -348,6 +348,7 @@ export class Picture extends WidgetType {
     const [goes, { alone }] = [web && this.is.linked === '', this.is]
     const button = document.createElement('button')
     button.type = 'button'
+    button.tabIndex = 0
     if (alone || !goes) {
       const out = span('md-frame', icon(name), words)
       button.className = 'al-small'

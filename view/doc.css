@@ -3,9 +3,11 @@
    so that it does not reach an editor inside the text. */
 
 html, body { height: 100%; }
-#page { position: relative; height: 100%; overflow: hidden; }
+/* The accent as a colour of words stands out enough from the page alone. On a tint of a colour it goes a little towards the words'. */
+#page { --on-soft: color-mix(in srgb, var(--al-accent) 75%, var(--al-fg));
+  position: relative; display: flex; flex-direction: column; height: 100%; overflow: hidden; }
 /* The room beside the words, before them for the marks that hang there. */
-#text { height: 100%; --wide: 68px; --narrow: 40px; --before: var(--wide); --after: var(--narrow); --size: 15px;
+#text { flex: 1; min-height: 0; --wide: 68px; --narrow: 40px; --before: var(--wide); --after: var(--narrow); --size: 15px;
   --bar: linear-gradient(var(--al-border-strong) 0 0); }
 
 /* The switch at the top right. */
@@ -14,7 +16,7 @@ html, body { height: 100%; }
 .seg button {
   height: 24px; padding: 0 10px; border: 0; border-radius: 6px; background: none; color: var(--al-fg-muted); font-size: var(--al-text-s);
 }
-.seg button[aria-pressed='true'] { background: var(--al-accent-soft); color: var(--al-accent); font-weight: 600; }
+.seg button[aria-pressed='true'] { background: var(--al-accent-soft); color: var(--on-soft); font-weight: 600; }
 
 #page button svg { width: 15px; height: 15px; fill: none; stroke: currentColor; stroke-width: 1.8;
   stroke-linecap: round; stroke-linejoin: round; }
@@ -24,7 +26,7 @@ html, body { height: 100%; }
 #headings p { margin: 0; padding: 8px 9px; color: var(--al-fg-muted); }
 #headings .al-mi { padding-inline-start: calc(10px + (var(--level) - 1) * 14px); }
 #headings .al-lbl { white-space: nowrap; }
-#headings [aria-current='true'] { color: var(--al-accent); }
+#headings [aria-current='true'] { color: var(--on-soft); }
 @supports not (position-area: block-end) {
   #headings { position: fixed; inset: calc(var(--below, 0px) + 44px) 18px auto auto; }
 }
@@ -63,9 +65,15 @@ html, body { height: 100%; }
     position: relative; box-sizing: content-box; min-height: 1lh;
     padding-block: calc(var(--box-over, 0px) + var(--over, 0px)) calc(var(--box-under, 0px) + var(--under, 0px));
   }
-  /* The SDK colours the source; here the look says it. */
-  &:not(.md-raw) span:not([class*='md-'], .cm-specialChar) { color: inherit; font: inherit; text-decoration: none; }
+  /* The SDK colours the source, in Source too; here the look says it. */
+  &[class*='md-']:not(.md-raw) span:not([class*='md-'], .cm-specialChar) { color: inherit; font: inherit; text-decoration: none; }
   &.md-blank { line-height: 17px; }
+  &.md-hint::after {
+    content: 'Type / to add a table, a list, a picture…'; position: absolute; overflow: hidden;
+    top: calc(var(--box-over, 0px) + var(--over, 0px)); color: var(--al-fg-subtle);
+    inset-inline: calc(var(--before) + var(--in, 0px)) calc(var(--after) + var(--out, 0px));
+    font-size: 13px; text-overflow: ellipsis; white-space: nowrap; pointer-events: none;
+  }
 
   &.md-heading { font-size: var(--size); font-weight: 680; line-height: 1.3; letter-spacing: -.01em; text-wrap: pretty; }
   &.md-h1 { --over: 4px; --under: 6px; --size: 27px; }
@@ -73,7 +81,8 @@ html, body { height: 100%; }
   &.md-h3 { --over: 10px; --size: 16.5px; }
   &.md-under { font: 12.5px/13px var(--al-font-mono); }
 
-  &.md-quote { color: var(--al-fg-muted); background-repeat: no-repeat; background-size: 3px calc(100% - var(--box-under, 0px)); }
+  &.md-quote { color: var(--al-fg-muted); background-image: var(--bars); background-position: var(--bars-at);
+    background-repeat: no-repeat; background-size: 3px calc(100% - var(--box-under, 0px)); }
   &.md-done { color: var(--al-fg-muted); text-decoration: line-through; text-decoration-color: var(--al-fg-subtle); }
   &.md-rule:not(.md-here)::after {
     content: ''; position: absolute; top: 50%; border-top: 1px solid var(--al-border-strong);
@@ -114,7 +123,8 @@ html, body { height: 100%; }
   .md-corner button { opacity: 0; }
   &.md-here .md-corner button, .md-corner[data-over] button, .md-corner button:focus { opacity: 1; }
 
-  &.md-callout { --out: 15px; --right: 15px; color: var(--al-fg); }
+  &.md-callout { --out: 15px; --right: 15px; --name: color-mix(in srgb, var(--kind) 80%, var(--al-fg)); color: var(--al-fg); }
+  &.md-callout .md-link:not(.md-gone) { color: var(--on-soft); }
   &.md-callout.md-raw { --out: 30px; }
   &.md-callout.md-beside { --out: 115px; }
   &.md-callout::before {
@@ -133,9 +143,9 @@ html, body { height: 100%; }
   &.md-important, .md-important { --kind: var(--al-project-purple); }
   &.md-warning, .md-warning { --kind: var(--al-status-needs-you); }
   &.md-caution, .md-caution { --kind: var(--al-status-exited); }
-  .md-title { font-weight: 650; color: var(--kind); }
+  .md-title { font-weight: 650; color: var(--name); }
   .md-off.md-named { vertical-align: baseline; }
-  .md-named::after { content: attr(data-name); visibility: visible; font: 650 15px/1 var(--al-font-ui); color: var(--kind); }
+  .md-named::after { content: attr(data-name); visibility: visible; font: 650 15px/1 var(--al-font-ui); color: var(--name); }
 
   &.md-prop { font-size: 13px; line-height: 1.75; }
   &.md-prop.md-fence { font: 12.5px/12px var(--al-font-mono); }
@@ -147,7 +157,7 @@ html, body { height: 100%; }
     position: absolute; inset-inline-start: calc(var(--before) - 26px); top: calc(var(--over, 0px) + var(--size) * .65 - 11px);
     width: 22px; height: 22px; padding: 0; opacity: 0;
   }
-  .md-fold svg { transition: rotate .12s; }
+  @media (prefers-reduced-motion: no-preference) { .md-fold svg { transition: rotate .12s; } }
   .md-fold[aria-expanded='false'] svg { rotate: -90deg; }
   &:hover > .md-fold, .md-fold:focus, .md-fold[aria-expanded='false'] { opacity: 1; }
   &.md-here > .md-fold { opacity: 0; pointer-events: none; }
@@ -297,16 +307,22 @@ html, body { height: 100%; }
 .md-float[hidden] { display: none; }
 .md-bar { display: flex; gap: 1px; }
 #page .md-bar button { min-width: 28px; height: 26px; padding: 0 7px; font-size: 13px; }
-#page .md-bar button[aria-pressed='true'] { background: var(--al-accent-soft); color: var(--al-accent); }
+#page .md-bar button[aria-pressed='true'] { background: var(--al-accent-soft); color: var(--on-soft); }
 #page .md-bar button[aria-disabled='true'] { opacity: .45; cursor: default; }
 #md-add { box-sizing: border-box; width: 276px; max-height: 326px; overflow: auto; }
 #md-add [role='option'] { display: flex; align-items: center; gap: 10px; padding: 5px 8px; border-radius: var(--al-radius-s);
   cursor: pointer; }
 #md-add [aria-selected='true'] { background: var(--al-accent-soft); }
+#md-add [aria-selected='true'] .hint { color: var(--al-fg-muted); }
 #md-add .sign { flex: none; width: 26px; color: var(--al-fg-muted); font: 12px var(--al-font-mono); text-align: center; }
 #md-add .name { flex: 1; }
 #md-add .hint { color: var(--al-fg-subtle); font: 11.5px var(--al-font-mono); }
 #md-add p { margin: 0; padding: 8px; color: var(--al-fg-muted); }
+
+/* Why a large file is shown as source: under the switch, and the find bar comes below it. */
+.why { flex: none; padding: 48px 18px 0; }
+.why ~ #text > .cm-editor[data-mode='source'] > .cm-scroller > .cm-content { padding-top: 14px; }
+#page:has(> .why) > #tools { top: 8px; }
 
 /* An agentloft without what this page needs. */
 .old { width: min(480px, 100% - 32px); margin: 48px auto; }
@@ -314,12 +330,22 @@ html, body { height: 100%; }
 @media (hover: none) {
   #text :is(.md-fold, .md-corner button) { opacity: 1; }
 }
-@media (prefers-reduced-motion: reduce) {
-  #text .md-fold svg { transition: none; }
-}
+/* There the system chooses the colours, and takes away every background and shadow: what they say is said with lines. */
 @media (forced-colors: active) {
-  .seg button[aria-pressed='true'], .md-bar button[aria-pressed='true'], #md-add [aria-selected='true'] {
+  .seg button[aria-pressed='true'], .md-bar button[aria-pressed='true'], #md-add [aria-selected='true'], #page .al-mi:is(:hover, :focus),
+  #text .md-table .md-on:focus-within, #text .md-moving {
     outline: 2px solid Highlight; outline-offset: -2px;
   }
+  #text { --bar: linear-gradient(CanvasText 0 0); }
+  #text .md-code { outline: 1px solid CanvasText; }
+  #text .md-scroll.al-note { outline: 1px dashed CanvasText; outline-offset: 2px; }
+  #text .md-quote:not(.md-callout)::before {
+    content: ''; position: absolute; inset: 0; background: inherit; background-image: var(--bars); background-position: var(--bars-at);
+    background-color: transparent; pointer-events: none; forced-color-adjust: none;
+  }
+  /* Letters have the page's colour behind them, also those that are not seen, and that would cut the edge of the box. */
+  #text :is(.md-rule, .md-under, .md-fence):not(.md-here) {
+    forced-color-adjust: none;
+    &::before, &::after, .md-corner { forced-color-adjust: auto; }
+  }
   #text .md-drop.md-drop { background: Highlight; forced-color-adjust: none; }
-}

@@ -262,3 +262,17 @@ test('an agentloft without what this needs says so, and opens nothing', async ({
   await expect(page.locator('.cm-editor')).toHaveCount(0)
   await expect(page.getByRole('button')).toHaveCount(0)
 })
+
+test('Source has the colours of the source, and Live its own looks', async ({ doc, page }) => {
+  await doc.open('# Head\n\nSome `code`\n\n```ts\nconst a = 1\n```\n', { kept: { mode: 'source', back: 'live' } })
+  const look = (words) => doc.body.locator('span', { hasText: words }).last().evaluate((e) => {
+    const { color, fontWeight } = getComputedStyle(e)
+    return [color !== getComputedStyle(e.closest('.cm-content')).color, Number(fontWeight) >= 600]
+  })
+  await expect.poll(() => look('const')).toEqual([true, false])
+  expect(await look(/^code$/)).toEqual([true, false])
+  expect(await look('Head')).toEqual([false, true])
+  await doc.mode('Live')
+  await page.locator('.md-code').waitFor()
+  expect(await look(/^code$/)).toEqual([false, false])
+})
