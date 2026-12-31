@@ -27,6 +27,9 @@ in `docs/plans/`. It needs agentloft 0.12.0.
 - `view/notes.js`: where the person's notes for an agent are (the SDK's editor has them, and marks them in the text). The cells of a table
   and a folded part show them themselves. `carry.js` keeps them on their words when a row or a column moves. `view/tables/picked.js`: what
   the mouse selects in a table that nobody types in, for a note on it.
+- `view/format.js`: bold, italic, struck, code and links on what is selected, as plain functions, and `press`, which does it in an editor
+  (`bar.js`: the bar, `keys.js`: the keys, both for the text and for cells). `lists.js`: items in and out, and where a list ends.
+  `insert.js`: the menu of `/`.
 - `view/outline.js`: the outline, a menu of the headings. `menu.js` has the keys of a menu, and the small one beside a word.
 - `backend/main.ts`: nothing to do; a plugin must have one.
 - `test/*.test.mjs`: plain functions, in Node (`testkit/node.mjs` lets a module of `view/` that imports the SDK's editor run there, and

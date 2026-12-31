@@ -582,7 +582,8 @@ test('a table that somebody writes stays text until they go on below it', async 
   await doc.open('Words\n\n')
   await doc.press('Mod+End')
   await doc.at('Words\n\n', { after: true })
-  await doc.type('| a | b |')
+  // Enter at the end of a whole header makes the table at once (typing.mjs): this one has no pipe at its end.
+  await doc.type('| a | b')
   await doc.press('Enter')
   await doc.type('|---|---|')
   await doc.parsed()
@@ -593,7 +594,7 @@ test('a table that somebody writes stays text until they go on below it', async 
   await doc.press('Enter')
   await doc.type('on')
   await expect(table(doc)).toHaveCount(1)
-  expect(await doc.text()).toBe('Words\n\n| a | b |\n|---|---|\n| c | d |\n\non')
+  expect(await doc.text()).toBe('Words\n\n| a | b\n|---|---|\n| c | d |\n\non')
 })
 
 test('a cell at the end of a long file, which the parser has not read yet', async ({ doc }) => {

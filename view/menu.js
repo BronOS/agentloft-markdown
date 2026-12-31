@@ -49,6 +49,7 @@ const PATHS = {
   left: 'M4 6h16M4 12h10M4 18h13',
   center: 'M4 6h16M7 12h10M5.5 18h13',
   right: 'M4 6h16M10 12h10M7 18h13',
+  link: 'M10 14a4 4 0 006 0l3-3a4 4 0 00-6-6l-1 1M14 10a4 4 0 00-6 0l-3 3a4 4 0 006 6l1-1',
 }
 /** agentloft's own pictures, drawn as there. @param {keyof typeof PATHS} name */
 export function icon(name) {

@@ -9,6 +9,8 @@
 import * as sdk from '/sdk/1/editor.js'
 import { moving } from '../carry.js'
 import { followAt, mac } from '../follow.js'
+import { formatted } from '../format.js'
+import { formatKeys, wraps } from '../keys.js'
 import { foldKeys } from '../live/headings.js'
 import { refs } from '../live/refs.js'
 import { marked, noteMarks } from '../notes.js'
@@ -19,7 +21,7 @@ import { canType, chosen, foundAt, fromCell, heldIn, kept, placeAt, tableOf, tab
 import { handlesOf, onHandle } from './handles.js'
 import { byHand, picked } from './picked.js'
 
-const { Annotation, ChangeSet, EditorSelection, EditorState, Prec, StateEffect, Transaction } = sdk.state
+const { Annotation, ChangeSet, EditorState, Prec, StateEffect, Transaction } = sdk.state
 const { Decoration, Direction, EditorView, MatchDecorator, ViewPlugin, WidgetType, keymap } = sdk.view
 const { cursorDocEnd, cursorDocStart, cursorPageDown, cursorPageUp, isolateHistory, redo, selectAll, standardKeymap, undo, undoSelection,
   redoSelection } = sdk.commands
@@ -115,15 +117,6 @@ const notesHere = (all) => ViewPlugin.define((ed) => ({
     this.marks = all.notesOf(ed)
   },
 }), { decorations: (p) => p.marks })
-
-/** @param {string} mark @returns {(view: View) => boolean} */
-const wrap = (mark) => (ed) => {
-  ed.dispatch(ed.state.changeByRange((r) => ({
-    changes: [{ from: r.from, insert: mark }, { from: r.to, insert: mark }],
-    range: EditorSelection.range(r.anchor + mark.length, r.head + mark.length),
-  })), { userEvent: 'input' })
-  return true
-}
 
 /** With nothing selected there is nothing to copy: the editor would take all of the cell for a line. */
 const onlyChosen = EditorView.domEventHandlers({
@@ -364,10 +357,11 @@ class Cells {
       from += more.start.length + more.before.length
     }
     const event = trs.map((tr) => tr.annotation(Transaction.userEvent)).find(Boolean)
+    const look = trs.map((tr) => tr.annotation(formatted)).find(Boolean)
     view.dispatch({
       changes,
       selection: { anchor: from + anchor, head: from + head },
-      annotations: fromCell.of({ from, to: from + text.length }),
+      annotations: [fromCell.of({ from, to: from + text.length }), ...(look ? [formatted.of(look), isolateHistory.of('full')] : [])],
       ...(event && typed ? { userEvent: event } : {}),
     })
     if (this.now !== on) return
@@ -448,6 +442,7 @@ class Cells {
           EditorView.lineWrapping,
           onlyChosen,
           ofMenu(this.view),
+          wraps(() => ({ view: this.view, cell: this.now })),
           // The key to the table's handles.
           EditorView.contentAttributes.of({ 'aria-label': label, 'aria-keyshortcuts': mac ? 'Meta+/' : 'Control+/' }),
           Prec.highest(keymap.of(this.keys())),
@@ -715,8 +710,7 @@ class Cells {
       { key: 'Mod-f', run: doc(openSearchPanel), preventDefault: true },
       ...searchKeys(() => view),
       { key: 'Mod-Alt-g', run: doc(gotoLine), preventDefault: true },
-      { key: 'Mod-b', run: wrap('**'), preventDefault: true },
-      { key: 'Mod-i', run: wrap('*'), preventDefault: true },
+      ...formatKeys(() => ({ view, cell: this.now })),
       { key: 'Alt-Enter', run: link(false) },
       { key: 'Mod-Alt-Enter', run: link(true) },
       ...foldKeys.map((k) => ({ ...k, run: doc(k.run) })),

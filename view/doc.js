@@ -4,8 +4,10 @@
 import { view } from '/sdk/1/view.js'
 // As a namespace: see `modes.js`.
 import * as sdk from '/sdk/1/editor.js'
+import { keysIn } from './bar.js'
 import { carrying } from './carry.js'
 import { mac } from './follow.js'
+import { press as format } from './format.js'
 import { outline } from './outline.js'
 import { begin, modes, next, other, showAs } from './modes.js'
 
@@ -86,6 +88,11 @@ function open() {
     e.stopPropagation()
     if (!e.repeat) show(other(now))
   }, { capture: true })
+  // The key is agentloft's left panel wherever this says no.
+  file.onBold(() => {
+    const cell = keysIn(editor.view)
+    return cell !== undefined && format(editor.view, 'bold', cell)
+  })
   outline(heads, /** @type {HTMLElement} */ (document.getElementById('headings')), editor.view)
   press()
   tools.hidden = false

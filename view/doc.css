@@ -289,6 +289,23 @@ html, body { height: 100%; }
 #page .md-pop .al-lbl { white-space: normal; overflow-wrap: anywhere; }
 .md-pop p { margin: 0; padding: 7px 9px; color: var(--al-fg-muted); }
 
+/* What comes up beside the caret and what is selected: the menu of `/`, and the bar. */
+.md-float { position: fixed; z-index: 5; top: 0; left: 0; padding: 3px; border: 1px solid var(--al-border-strong);
+  border-radius: var(--al-radius-m); background: var(--al-bg-menu); color: var(--al-fg); box-shadow: 0 8px 24px var(--al-shadow); }
+.md-float[hidden] { display: none; }
+.md-bar { display: flex; gap: 1px; }
+#page .md-bar button { min-width: 28px; height: 26px; padding: 0 7px; font-size: 13px; }
+#page .md-bar button[aria-pressed='true'] { background: var(--al-accent-soft); color: var(--al-accent); }
+#page .md-bar button[aria-disabled='true'] { opacity: .45; cursor: default; }
+#md-add { box-sizing: border-box; width: 276px; max-height: 326px; overflow: auto; }
+#md-add [role='option'] { display: flex; align-items: center; gap: 10px; padding: 5px 8px; border-radius: var(--al-radius-s);
+  cursor: pointer; }
+#md-add [aria-selected='true'] { background: var(--al-accent-soft); }
+#md-add .sign { flex: none; width: 26px; color: var(--al-fg-muted); font: 12px var(--al-font-mono); text-align: center; }
+#md-add .name { flex: 1; }
+#md-add .hint { color: var(--al-fg-subtle); font: 11.5px var(--al-font-mono); }
+#md-add p { margin: 0; padding: 8px; color: var(--al-fg-muted); }
+
 /* An agentloft without what this page needs. */
 .old { width: min(480px, 100% - 32px); margin: 48px auto; }
 
@@ -299,6 +316,8 @@ html, body { height: 100%; }
   #text .md-fold svg { transition: none; }
 }
 @media (forced-colors: active) {
-  .seg button[aria-pressed='true'] { outline: 2px solid Highlight; outline-offset: -2px; }
+  .seg button[aria-pressed='true'], .md-bar button[aria-pressed='true'], #md-add [aria-selected='true'] {
+    outline: 2px solid Highlight; outline-offset: -2px;
+  }
   #text .md-drop.md-drop { background: Highlight; forced-color-adjust: none; }
 }

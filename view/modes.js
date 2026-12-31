@@ -3,6 +3,10 @@
 
 // The whole module, and never a part of it by its name: a name that an older agentloft does not have would stop the page from loading.
 import * as sdk from '/sdk/1/editor.js'
+import { bar } from './bar.js'
+import { lastFormat } from './format.js'
+import { inserting } from './insert.js'
+import { looks, writing } from './keys.js'
 import { drawnText, ticked, ticks } from './live/draw.js'
 import { folded } from './live/headings.js'
 import { refs } from './live/refs.js'
@@ -32,7 +36,8 @@ function only(mode) {
   if (mode === 'source') return [...all, Prec.lowest([lineNumbers(), highlightActiveLineGutter()])]
   // Of a file that can be changed only Reading says that it cannot; of any other the SDK's editor does it in each mode.
   if (mode === 'reading') return [...all, drawnText, EditorState.readOnly.of(true), EditorView.editable.of(false)]
-  return [...all, drawnText]
+  // The menu's keys come before those of the text, while it is open.
+  return [...all, inserting, writing, drawnText, bar]
 }
 
 /**
@@ -59,7 +64,8 @@ const locked = ViewPlugin.define((view) => {
 
 /** The modes as an extension of the editor. @param {Mode} mode the first one @param {import('/sdk/1/view.js').OpenFile} file */
 export const modes = (mode, file) => [
-  EditorView.lineWrapping, theFile.of(file), locked, notes, folded, refs, known, pictures, ticks.of(!file.readOnly), box.of(only(mode)),
+  EditorView.lineWrapping, theFile.of(file), locked, notes, folded, refs, known, pictures, lastFormat, looks,
+  ticks.of(!file.readOnly), box.of(only(mode)),
 ]
 
 /**
