@@ -3,6 +3,9 @@
    so that it does not reach an editor inside the text. */
 
 html, body { height: 100%; }
+/* What the browser draws itself, the boxes of a list and the scroll bars. Not on the root: there a frame would get a background of its own. */
+:root[data-scheme='dark'] body { color-scheme: dark; }
+:root[data-scheme='light'] body { color-scheme: light; }
 /* The accent as a colour of words stands out enough from the page alone. On a tint of a colour it goes a little towards the words'. */
 #page { --on-soft: color-mix(in srgb, var(--al-accent) 75%, var(--al-fg));
   position: relative; display: flex; flex-direction: column; height: 100%; overflow: hidden; }
@@ -48,7 +51,7 @@ html, body { height: 100%; }
   > .cm-scroller > .cm-content > .cm-activeLine { background: none; }
   > .cm-scroller > .cm-cursorLayer > .cm-cursor, > .cm-scroller > .cm-dropCursor { border-left-color: var(--al-fg); }
 }
-#text > .cm-editor[data-mode='reading'] > .cm-scroller > .cm-cursorLayer { display: none; }
+#text > .cm-editor:is([data-mode='reading'], .md-unplaced:not([data-mode='source'])) > .cm-scroller > .cm-cursorLayer { display: none; }
 
 /* Source: the file itself, its first line below the switch. */
 #text > .cm-editor[data-mode='source'] > .cm-scroller > .cm-content { padding: 48px 0 60px; }

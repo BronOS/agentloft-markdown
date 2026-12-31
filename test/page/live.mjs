@@ -113,6 +113,7 @@ test('the marks of the caret’s line and piece show, and go when the caret or t
 })
 
 test('a caret that nobody placed touches nothing; the first key or click on it does', async ({ doc, page }) => {
+  const caret = page.locator('#text > .cm-editor > .cm-scroller > .cm-cursorLayer > .cm-cursor')
   for (const text of ['# One\n\nwords\n', '---\na: 1\n---\n', '**bold** words\n', '- [ ] task\n']) {
     await doc.open(text)
     await doc.parsed()
@@ -122,9 +123,23 @@ test('a caret that nobody placed touches nothing; the first key or click on it d
     // A key that does nothing by itself is none.
     await doc.press('Shift')
     await expect(page.locator('.md-here')).toHaveCount(0)
+    // It would be a line alone in the margin.
+    await expect(caret).toBeHidden()
     await doc.press('ArrowLeft')
+    await expect(caret).toBeVisible()
     await expect(page.locator('.md-seen, .md-mark, .md-fence.md-here').first()).toBeVisible()
   }
+  // An empty file shows where one types, Source where the caret is, and a text one comes into by Tab where the keys are.
+  await doc.open('')
+  await expect(caret).toBeVisible()
+  await doc.open('# One\n\nwords\n')
+  await doc.mode('Source')
+  await expect(caret).toBeVisible()
+  await doc.open('# One\n\nwords\n')
+  await page.getByRole('button', { name: 'Outline' }).focus()
+  await page.keyboard.press('Tab')
+  await expect(doc.body).toBeFocused()
+  await expect(caret).toBeVisible()
   await doc.open('# One\n\nwords\n')
   const box = await page.locator('.md-heading').boundingBox()
   await page.mouse.click(box.x + 69, box.y + box.height / 2)

@@ -85,3 +85,13 @@ test('a file keeps its mode after a reconnect; a window loaded anew and the next
   await expect(topTab(page, 'plan.md')).toHaveCount(0)
   await expect(pressed(page)).toHaveText('Live')
 })
+
+test('in a dark window the boxes are dark too', async ({ page }) => {
+  const p = await loft.project(page, { 'plan.md': PLAN })
+  await p.open('plan.md')
+  const scheme = () => shown(page).locator('.md-box input').evaluate((e) => getComputedStyle(e).colorScheme)
+  for (const look of ['dark', 'light'] as const) {
+    await page.emulateMedia({ colorScheme: look })
+    await expect.poll(scheme).toBe(look)
+  }
+})
