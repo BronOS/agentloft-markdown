@@ -2,6 +2,7 @@
 // flow of the text, both when they are seen and when they are not: so the words stand where they stand.
 
 import * as sdk from '/sdk/1/editor.js'
+import { draft } from '../properties/draft.js'
 import { calloutOf, Corner, isPlain, PAD, RAW, rawLine } from './blocks.js'
 
 const { countColumn } = sdk.state
@@ -52,13 +53,27 @@ const RTL = /^\P{L}*[\p{Script=Hebrew}\p{Script=Arabic}\p{Script=Syriac}\p{Scrip
 const LIST = /^(?:[-+*]|(\d{1,9}[.)]))([ \t]+)/
 const BOX = /^\[([ xX])\][ \t]+/
 
+/** So many lines the properties may have. A file that begins with a rule is not looked through to its end. */
+const MOST = 3000
+/** It is asked for each line that is drawn. @type {WeakMap<State['doc'], number>} */
+const ends = new WeakMap()
+
 /**
- * The end of the properties at the top of a file (`---`), 0 without them. The parser takes them for a rule and a heading.
+ * The end of the properties at the top of a file (`---`), 0 without them. The parser takes them for a rule and a heading. While the first
+ * of them is being named (`properties/draft.js`) there are none yet, whatever dashes come below.
  * @param {State} state
  */
-export function propertiesEnd({ doc }) {
+export function propertiesEnd(state) {
+  if (state.field(draft, false) === 'dash') return 0
+  let end = ends.get(state.doc)
+  if (end === undefined) ends.set(state.doc, end = endIn(state.doc))
+  return end
+}
+
+/** The same for a text that is not in the editor yet. @param {State['doc']} doc */
+export function endIn(doc) {
   if (!/^---[ \t]*$/.test(doc.line(1).text) || doc.lines < 3 || !/\S/.test(doc.line(2).text)) return 0
-  for (let n = 2; n <= Math.min(doc.lines, 500); n++) {
+  for (let n = 2; n <= Math.min(doc.lines, MOST); n++) {
     const line = doc.line(n)
     if (/^(?:---|\.\.\.)[ \t]*$/.test(line.text)) return line.to
   }

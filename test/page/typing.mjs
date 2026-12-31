@@ -36,8 +36,8 @@ test('`/` on an empty line opens the menu, typing finds, and Enter picks in one 
   await doc.open('Words\n\n')
   await doc.press('Mod+End')
   await doc.type('/')
-  await expect(menu(doc).getByRole('option')).toHaveCount(12)
-  await expect(chosen(doc)).toHaveText('Table')
+  await expect(menu(doc).getByRole('option')).toHaveCount(13)
+  await expect(chosen(doc)).toHaveText('Properties')
   await expect(doc.body).toHaveAttribute('aria-activedescendant', 'md-add-0')
   await doc.type('head')
   await expect(menu(doc).getByRole('option')).toHaveCount(3)
@@ -90,7 +90,7 @@ test('no key is taken from who only writes a `/`', async ({ doc }) => {
     await expect(menu(doc)).toBeHidden()
   }
   // Within words, in code, in a cell and in the properties it is a sign like any other.
-  for (const [text, at] of [['Words', 'Words'], ['```\n\n```', '```\n'], [TABLE, null], ['---\na: 1\n\n---\n', 'a: 1\n']]) {
+  for (const [text, at] of [['Words', 'Words'], ['```\n\n```', '```\n'], [TABLE, null], ['---\na: x\n---\n', 'a: x']]) {
     await doc.open(text)
     if (at === null) await cell(doc, 1, 1).click()
     else await doc.at(at, { after: true })

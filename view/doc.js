@@ -12,6 +12,8 @@ import { press as format } from './format.js'
 import { watching } from './held.js'
 import { outline } from './outline.js'
 import { begin, modes, next, other, showAs } from './modes.js'
+import { hidden, remember } from './properties/fold.js'
+import { around, setProps } from './properties/state.js'
 
 /** @typedef {import('./modes.js').Mode} Mode */
 
@@ -68,7 +70,11 @@ function open() {
     heads.disabled = now.mode === 'source'
   }
   /** The person said how the file is shown: on the page before this one, or while the text was still coming. */
-  let chosen = typeof file.kept === 'object' && file.kept !== null
+  let chosen = /** @type {any} */ (file.kept)?.mode !== undefined
+  /** Whether the properties are folded in this file; null until that is known. @type {boolean | null} */
+  let shut = /** @type {any} */ (file.kept)?.shut ?? null
+  // For the page that comes when the connection was away. A window that is loaded anew starts in Live.
+  const keep = () => file.keep({ ...(chosen ? now : {}), ...(shut === null ? {} : { shut }) })
   /** Why the file is shown as source, until the person shows it another way. @type {HTMLElement | null} */
   let why = null
   /** A text that Live is slow with is shown as source, unless they chose how it is shown. It is their choice then too. */
@@ -78,11 +84,26 @@ function open() {
       const big = chosen ? null : tooBig(got)
       // Before the editor has the text, so that none of it is drawn twice.
       if (big !== null) asSource(big)
+      shut = await hidden(got, shut)
+      if (shut !== null) keep()
+      if (shut) editor.view.dispatch({ effects: setProps.of({ shut }) })
       return got
     }),
   })
   const noted = carrying(sized)
-  const extensions = [modes(now.mode, file), noted.plugin, watching, belowPanels]
+  const beside = around.of({
+    source(from, to) {
+      show('source')
+      editor.view.dispatch({ selection: { anchor: from, head: to }, effects: sdk.view.EditorView.scrollIntoView(from, { y: 'center' }) })
+      editor.focus()
+    },
+    folded(is) {
+      shut = is
+      keep()
+      remember(is)
+    },
+  })
+  const extensions = [modes(now.mode, file), beside, noted.plugin, watching, belowPanels]
   const editor = sdk.createEditor(text, { file: noted.file, lineNumbers: false, extensions })
 
   /** @param {Mode} mode */
@@ -94,8 +115,7 @@ function open() {
     now = next(now, mode)
     showAs(editor.view, mode)
     press()
-    // For the page that comes when the connection was away. A window that is loaded anew starts in Live.
-    file.keep(now)
+    keep()
   }
 
   /** @param {{ what: string, why: string }} big */

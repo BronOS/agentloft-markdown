@@ -1,11 +1,11 @@
-// Whole blocks: code, callouts and the properties at the top of a file. Each is drawn line by line, as a box out of the boxes of its lines,
+// Whole blocks: code and callouts. Each is drawn line by line, as a box out of the boxes of its lines,
 // and never as one piece in place of them. So a block is as high with the caret in it as without: the lines of its fences are always there,
 // and only their characters come and go. In Reading, where nobody sees them, they are thinner. Nothing below a block moves when it is drawn or typed in.
 
 import * as sdk from '/sdk/1/editor.js'
 import { view as page } from '/sdk/1/view.js'
 
-const { Decoration, EditorView, WidgetType } = sdk.view
+const { EditorView, WidgetType } = sdk.view
 const { syntaxTree } = sdk.language
 const { countColumn } = sdk.state
 
@@ -13,8 +13,6 @@ const { countColumn } = sdk.state
 /** @typedef {import('./lines.js').Line} Line */
 /** @typedef {import('./lines.js').Node} Node */
 /** @typedef {import('./lines.js').View} View */
-/** @typedef {import('./lines.js').Drawn} Drawn */
-/** @typedef {import('./lines.js').Touched} Touched */
 /** Reads a line: `readLine` of `lines.js`. @typedef {(state: State, line: Line) => { words: number }} Reads */
 
 /** Blocks that are not prose: their lines are shown as they are written. */
@@ -192,25 +190,3 @@ export const corners = EditorView.domEventHandlers({
 
 /** Code that no language has read: it has none, or one that nobody knows, or that is late. @param {State} state @param {Line} line */
 export const isPlain = (state, line) => syntaxTree(state).resolveInner(line.to, -1).name === 'CodeText'
-
-const KEY = /^([^\s#:'"-][^:]*):(?=\s|$)/
-
-/**
- * A line of the properties at the top, which end at `end`. They are typed in as they are written.
- * @param {Line} line @param {number} end @param {Touched} touched @returns {Drawn[]}
- */
-export function drawProperty(line, end, touched) {
-  const edge = line.from === 0 || line.to === end
-  const names = ['md-prop', ...(edge ? ['md-fence'] : []), ...(touched(0, end) ? ['md-here'] : [])]
-  /** @type {Drawn[]} */
-  const out = [Decoration.line({ class: names.join(' ') }).range(line.from)]
-  if (edge) out.push(Decoration.mark({ class: 'md-line' }).range(line.from, line.to))
-  const key = edge ? null : KEY.exec(line.text)
-  if (key !== null) {
-    const colon = line.from + key[0].length - 1
-    // Around the other: the first of two that begin or end together.
-    out.push(Decoration.mark({ class: 'md-key' }).range(line.from, colon + 1))
-    out.push(Decoration.mark({ class: 'md-colon' }).range(colon, colon + 1))
-  }
-  return out
-}

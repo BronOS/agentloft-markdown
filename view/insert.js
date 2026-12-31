@@ -5,6 +5,7 @@
 import { view as page } from '/sdk/1/view.js'
 import * as sdk from '/sdk/1/editor.js'
 import { propertiesEnd, readLine } from './live/lines.js'
+import { begin, beginning } from './properties/part.js'
 import { parsedTo, tableAt } from './tables/edits.js'
 import { canType } from './tables/found.js'
 
@@ -40,11 +41,18 @@ export const THINGS = [
   { name: 'Rule', sign: '—', hint: '---', text: '---\n‸', over: true },
 ]
 
-/** Those with these letters in their name, the ones that begin with them first. @param {string} query */
-export function named(query) {
+/** A new property. It comes into the row for it at the top, and not to the line of the `/`. @type {readonly Thing[]} */
+const PROPERTY = ['Property', 'Properties'].map((name) => ({ name, sign: '---', hint: 'at the top', text: '' }))
+
+/**
+ * Those with these letters in their name, the ones that begin with them first.
+ * @param {string} query @param {boolean | null} [has] whether the file has properties; null where nobody can begin one
+ */
+export function named(query, has = null) {
   const q = query.toLowerCase()
   const begins = (/** @type {Thing} */ t) => Number(t.name.toLowerCase().startsWith(q))
-  return THINGS.filter((t) => t.name.toLowerCase().includes(q)).toSorted((a, b) => begins(b) - begins(a))
+  const all = has === null ? THINGS : [/** @type {Thing} */ (PROPERTY[has ? 0 : 1]), ...THINGS]
+  return all.filter((t) => t.name.toLowerCase().includes(q)).toSorted((a, b) => begins(b) - begins(a))
 }
 
 /** An empty line, but for the marks of its quotes and the `/`. */
@@ -120,7 +128,7 @@ class Insert {
       this.at = u.changes.mapPos(this.at, -1)
       const query = this.typed(u.state, this.at)
       if (query === null) this.hide()
-      else if (query !== this.query) this.show(query)
+      else if (query !== this.query) this.show(query, u.state)
     } else if (u.docChanged && u.transactions.some((tr) => tr.isUserEvent('input.type') && !tr.isUserEvent('input.type.compose'))) {
       this.begin(u.state)
     }
@@ -143,13 +151,13 @@ class Insert {
     if (main.head !== line.to || !LEAD.test(line.text) || line.from < propertiesEnd(state)) return
     if (readLine(state, line).kind !== 'text') return
     this.at = line.to - 1
-    this.show('')
+    this.show('', state)
   }
 
-  /** @param {string} query */
-  show(query) {
+  /** @param {string} query @param {State} [state] */
+  show(query, state = this.view.state) {
     this.query = query
-    this.hits = named(query)
+    this.hits = named(query, beginning(state))
     this.now = 0
     if (this.hits.length === 0) {
       const none = document.createElement('p')
@@ -242,6 +250,12 @@ class Insert {
     const [{ view, at }, thing] = [this, this.hits[n]]
     if (at === null || thing === undefined) return
     const { state } = view
+    if (PROPERTY.includes(thing)) {
+      this.hide()
+      const changes = { from: at, to: state.selection.main.head }
+      view.dispatch({ changes, userEvent: 'input.insert', annotations: isolateHistory.of('full') })
+      return begin(view, 'slash')
+    }
     const { change, caret } = adding(state, at, state.selection.main.head, thing)
     const table = thing.name === 'Table'
     let anchor = caret

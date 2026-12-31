@@ -189,11 +189,10 @@ for (const mode of ['Live', 'Source']) {
     await doc.type('```')
     await is(doc, 'Words ```')
     // Nor in the properties.
-    await start(doc, '---\na: 1\n\n---\n')
-    await doc.at('\n\n---', { after: false })
-    await doc.press('ArrowDown')
+    await start(doc, '---\na: x\n---\n')
+    await doc.at('a: x', { after: true })
     await doc.type('```')
-    await is(doc, '---\na: 1\n```\n---\n')
+    await is(doc, '---\na: x```\n---\n')
   })
 
   test(`in code its language says what pairs, in ${mode}`, async ({ doc }) => {

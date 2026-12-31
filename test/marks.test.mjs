@@ -128,7 +128,8 @@ test('the properties at the top are no rule and no heading', async () => {
   for (const text of ['---', '---\n\na\n\n---\n', '---\na: 1\n', '\n---\na: 1\n---', '# A']) {
     assert.equal(propertiesEnd(await stateOf(text)), 0, text)
   }
-  assert.deepEqual((await draw('---\na: 1\n---\n# A')).of('md-prop').length, 3)
+  // Nothing is drawn in their lines, whatever those have: rows stand in their place.
+  assert.deepEqual((await draw('---\na: "**b**"\n---\n# A')).out.filter((d) => d.from < 16), [])
   assert.deepEqual((await draw('---\na: 1\n---\n# A')).of('md-heading').length, 1)
 })
 

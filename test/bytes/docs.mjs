@@ -20,6 +20,9 @@ const TIDY = {
   'a table that is not lined up': '|a|b|\n|-|:-:|\n|1|\n|1|2|3|\n',
   'pieces that are not closed': '**bold *and `code\n\n```ts\nconst a = 1\n',
   'properties': '---\na: 1\n---\n\ntext\n',
+  'properties that nobody lined up':
+    '---  \r\na:   1  # one\r\n\r\n"b" :  [ x,y ,  "z" ]\nc: \'it\'\'s\'  \r\nd:\r\n-   e\n- f\t\n---\t\r\ntext\n',
+  'properties that cannot be read': '---\na: [\nb\n---\n\ntext\n',
   'other letters': 'שלום **עולם**\n\nпривет 👩‍👩‍👧 é e\u0301\u200b\u00a0.\n',
 }
 
@@ -49,7 +52,8 @@ test('texts that nobody tidied up', async ({ doc }) => {
     await same(doc, `${name}.md`, text)
     // What is written back after an edit is the file with that edit alone: a letter typed and taken back again.
     // Below the handle of a column, when the text begins with a table.
-    await doc.body.click({ position: { x: 100, y: 74 } })
+    if (name.startsWith('properties')) await doc.at('text')
+    else await doc.body.click({ position: { x: 100, y: 74 } })
     await doc.type('x')
     expect(await doc.edited(), name).toHaveLength(text.length + 1)
     await doc.press('Mod+z')

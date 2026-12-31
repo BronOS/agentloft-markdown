@@ -114,7 +114,7 @@ test('the marks of the caret’s line and piece show, and go when the caret or t
 
 test('a caret that nobody placed touches nothing; the first key or click on it does', async ({ doc, page }) => {
   const caret = page.locator('#text > .cm-editor > .cm-scroller > .cm-cursorLayer > .cm-cursor')
-  for (const text of ['# One\n\nwords\n', '---\na: 1\n---\n', '**bold** words\n', '- [ ] task\n']) {
+  for (const text of ['# One\n\nwords\n', '```\na\n```\n', '**bold** words\n', '- [ ] task\n']) {
     await doc.open(text)
     await doc.parsed()
     await expect(doc.body).toBeFocused()

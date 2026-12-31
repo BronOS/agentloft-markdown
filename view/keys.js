@@ -153,6 +153,8 @@ const below = [pressed, EditorView.domEventHandlers({
     press.now = null
     if (Math.hypot(e.clientX - x, e.clientY - y) >= STILL || !view.state.selection.main.empty) return false
     newLine(view)
+    // A file of nothing but properties had no place for the keys at the press.
+    view.focus()
     return true
   },
 })]

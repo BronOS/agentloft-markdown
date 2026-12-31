@@ -17,6 +17,9 @@ import { textPairs } from './pairs.js'
 import { pasting } from './paste.js'
 import { pictures } from './pictures.js'
 import { savedPictures } from './saving.js'
+import { draft } from './properties/draft.js'
+import { partOf } from './properties/part.js'
+import { props } from './properties/state.js'
 import { sourceLooks } from './source.js'
 import { standardLists } from './standard.js'
 import { cells, spotOf } from './tables/cells.js'
@@ -71,7 +74,8 @@ const locked = ViewPlugin.define((view) => {
 
 /** The modes as an extension of the editor. @param {Mode} mode the first one @param {import('/sdk/1/view.js').OpenFile} file */
 export const modes = (mode, file) => [
-  EditorView.lineWrapping, standardLists, theFile.of(file), locked, placing, brackets, notes, folded, refs, known, pictures, pasting,
+  EditorView.lineWrapping, standardLists, theFile.of(file), locked, placing, brackets, notes, draft, props, folded, refs, known,
+  pictures, pasting,
   savedPictures, lastFormat, looks, textPairs, ticks.of(!file.readOnly), box.of(only(mode)),
 ]
 
@@ -92,7 +96,7 @@ export function showAs(view, mode) {
   const y = (seen ? at : spotOf(view, pos))?.top ?? top
   // Who is at the very top stays there: the first line does not begin at the same height in each mode.
   const to = EditorView.scrollIntoView(pos, scrollTop > 0 ? { y: 'start', yMargin: y - top } : { y: 'nearest' })
-  const typing = view.hasFocus || view.plugin(cells)?.now?.ed.hasFocus
+  const typing = view.hasFocus || view.plugin(cells)?.now?.ed.hasFocus || partOf(view)?.hasKeys()
   view.dispatch({ effects: [box.reconfigure(only(mode)), to] })
   // An element that begins or ends to be typed in may lose the keys.
   if (typing && !view.hasFocus) view.focus()

@@ -20,8 +20,10 @@ const { ViewPlugin } = sdk.view
 /** @typedef {{ from: number, to: number }} Place */
 /**
  * A row or a column of the table that begins at `head` becomes the one at `to`; it goes away when `from` is `to`. So does a table.
- * @typedef {{ kind: 'row' | 'column' | 'table', from: number, to: number, head: number, lines: number }} Move
+ * @typedef {{ kind: 'row' | 'column' | 'table', from: number, to: number, head: number, lines: number }} TableMove
  */
+/** A property goes to another line. @typedef {{ kind: 'property', was: Place, now: Place }} RowMove */
+/** @typedef {TableMove | RowMove} Move */
 /**
  * The same for whoever goes along: where each piece of the text was, and where it is now; null when it is not there. `from` and `to` are
  * numbers of columns, for a cell that its row does not have: one that goes away or comes back has only one of them.
@@ -61,7 +63,7 @@ const back = StateEffect.define({
 /** The longest quote of a note, as the SDK has it. */
 const QUOTE = 4000
 
-/** By its lines alone, since the parser may be late. @param {State} state @param {Move} move */
+/** By its lines alone, since the parser may be late. @param {State} state @param {TableMove} move */
 function tableOf(state, { head, lines }) {
   const { doc } = state
   const last = doc.lineAt(head).number + lines - 1
@@ -76,6 +78,7 @@ const placeOf = (place) => (place === undefined ? null : { from: place.from, to:
 
 /** @param {State} was @param {State} state @param {Move} move @returns {Carry} */
 function carryOf(was, state, move) {
+  if (move.kind === 'property') return { pieces: [{ was: move.was, now: move.now }], from: null, to: null }
   const { kind, from, to } = move
   const old = tableOf(was, move)
   if (old === null) return { pieces: [], from: null, to: null }

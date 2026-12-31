@@ -2,7 +2,7 @@
 // a box that the person ticks.
 
 import * as sdk from '/sdk/1/editor.js'
-import { corners, drawProperty } from './blocks.js'
+import { corners } from './blocks.js'
 import { besideFold, drawFold, folded, folding, isAway } from './headings.js'
 import { drawLine, isTicked, propertiesEnd, readLine, tickAt } from './lines.js'
 import { atEdges } from './edges.js'
@@ -13,6 +13,7 @@ import { following } from '../follow.js'
 import { arrows } from '../pictures.js'
 import { drawnTables } from '../tables/cells.js'
 import { foundAt } from '../tables/found.js'
+import { drawnProperties } from '../properties/drawn.js'
 import { asking, heard } from '../there.js'
 
 const { Annotation, EditorSelection, Facet, Prec, StateEffect } = sdk.state
@@ -54,7 +55,10 @@ export function drawn(state, parts, shown) {
   const top = propertiesEnd(state)
   /** @type {Drawn[]} */
   const out = []
-  for (const { from, to } of parts) {
+  for (const { from: start, to } of parts) {
+    // The properties are drawn as rows (`../properties/`).
+    const from = top > 0 ? Math.max(start, top + 1) : start
+    if (from > to) continue
     for (let at = doc.lineAt(from).from; at <= to;) {
       const line = doc.lineAt(at)
       const table = foundAt(state, line.from)
@@ -62,9 +66,8 @@ export function drawn(state, parts, shown) {
         at = table.to + 1
         continue
       }
-      if (line.from < top) out.push(...attempt('a property', () => drawProperty(line, top, touched)))
       // What is folded has no line of its own on the screen: its last one would give its look to the heading's.
-      else if (!isAway(state, line.from)) {
+      if (!isAway(state, line.from)) {
         out.push(...attempt('a line', () => drawLine(state, line, touched, canTick(state) ? tick : null)))
         out.push(...attempt('the button to fold', () => drawFold(state, line.from)))
       }
@@ -136,7 +139,8 @@ const drawing = ViewPlugin.fromClass(class {
 
     const { signal } = this.ends
     const press = (/** @type {MouseEvent} */ e) => {
-      if (e.button === 0) this.held = true
+      // In the properties nothing of the text is under the mouse, and drawing anew would take away what one selects there in Safari.
+      if (e.button === 0 && !(e.target instanceof Element && e.target.closest('.md-props'))) this.held = true
     }
     const release = () => {
       if (!this.held) return
@@ -257,6 +261,7 @@ export const drawnText = [
   Prec.lowest(drawing),
   // Before the other keys: beside a table they enter it.
   drawnTables(),
+  drawnProperties,
   // Before the double click, which is about words.
   following,
   asking,

@@ -7,6 +7,13 @@ const PNG = 'iVBORw0KGgoAAAANSUhEUgAAAAIAAAADCAIAAAA2iEnWAAAAEElEQVR4nGP4z8AARAw
 const ALL = `---
 title: Everything
 tags: [one, two]
+effort: 3
+updated: 2026-12-29
+reviewed: false
+ticket: https://tracker.example.com/HARB-214
+empty:
+release:
+  version: 2.4
 ---
 
 # The queue forgets
@@ -74,11 +81,18 @@ Words with a <b>tag</b>.
 const GIVEN = { files: ['docs/there.md', 'images/there.png'], pictures: { 'images/there.png': PNG } }
 const open = async (doc, given = {}) => {
   await doc.open(ALL, { ...GIVEN, ...given })
-  await doc.notes([{ id: 1, number: 1, line: 8, column: 5, endLine: 8, endColumn: 13, quote: '**bold**', text: 'x' }])
+  await doc.notes([{ id: 1, number: 1, line: 15, column: 5, endLine: 15, endColumn: 13, quote: '**bold**', text: 'x' }])
 }
 const pop = (doc) => doc.page.locator('.md-pop')
 /** Into the first cell, and the menu of its column by the keys. */
 const cell = async (doc) => {
+  // Only what is on the screen is there.
+  await doc.page.evaluate(async () => {
+    const v = await globalThis.stand.view()
+    const { EditorView } = (await import('/sdk/1/editor.js')).view
+    v.dispatch({ effects: EditorView.scrollIntoView(v.state.doc.toString().indexOf('|---'), { y: 'center' }) })
+  })
+  await doc.drawn()
   await doc.page.locator('.md-table td').first().click()
   await expect(doc.page.locator('.md-table .md-on .cm-content')).toBeFocused()
 }
@@ -188,6 +202,26 @@ test('and in all that comes up: the bar, the menu, the outline, the handles, the
   await menu(doc)
   await isClear(doc, 'a menu')
   await doc.press('Escape')
+  // The properties: the menu of a row, what does not fit, the names for a new one, and what cannot be read.
+  // A menu closes when the text is scrolled, so that comes first.
+  await doc.scrollTo(0)
+  await page.locator('.md-pr .md-type').first().click()
+  await expect(page.getByRole('menuitemradio', { name: /^Date and time/ })).toBeVisible()
+  await isClear(doc, 'the menu of a property')
+  await page.getByRole('menuitemradio', { name: /^Date and time/ }).click()
+  await expect(page.locator('.md-say')).toBeVisible()
+  await isClear(doc, 'what does not fit')
+  await page.getByRole('button', { name: 'Add property' }).click()
+  await expect(page.locator('#md-names')).toBeVisible()
+  await isClear(doc, 'the names')
+  await doc.press('Escape')
+  await page.locator('.md-pr .md-type').first().click()
+  await page.getByRole('menuitem', { name: /^Delete/ }).click()
+  await expect(page.locator('#md-toast')).toContainText('Deleted')
+  await isClear(doc, 'a word below')
+  await doc.disk('---\na: [\n---\nWords\n')
+  await expect(page.locator('.md-broken')).toBeVisible()
+  await isClear(doc, 'what cannot be read', 5)
   await doc.open('One\n\n')
   await doc.at('One')
   await doc.press('Mod+End')
@@ -213,6 +247,8 @@ test('in the colours of the system nothing is said by a background or a shadow a
   const bars = await doc.body.locator('.md-quote', { hasText: 'and one in it' })
     .evaluate((e) => getComputedStyle(e, '::before').backgroundImage)
   expect(bars.match(/linear-gradient/g)).toHaveLength(2)
+  await page.getByRole('textbox', { name: 'title', exact: true }).click()
+  expect(await outline(page.locator('.md-pr :focus'))).toBeGreaterThanOrEqual(1)
   await cell(doc)
   expect(await outline(page.locator('.md-table .md-on'))).toBe(2)
   await menu(doc)
@@ -293,8 +329,35 @@ test('Tab goes to everything in Reading, each with a name and a ring, and out ag
     await doc.press('Tab')
   }
   expect(await on(doc)).toBe(null)
-  for (const name of ['Live', 'Source', 'Reading', 'Outline', 'Fold this part', 'a link', 'a missing one', 'a task to do', 'Copy',
-    'Move it', 'Open in the Browser']) expect(names).toContain(name)
+  for (const name of ['Live', 'Source', 'Reading', 'Outline', 'Properties', 'Fold this part', 'a link', 'a missing one',
+    'a task to do', 'Copy', 'Move it', 'Open in the Browser']) expect(names).toContain(name)
+})
+
+test('Tab goes through the properties in Live, each with a name and a ring, and into the text', async ({ doc, page }) => {
+  await page.setViewportSize({ width: 1000, height: 2400 })
+  await open(doc)
+  await page.locator('#outline').focus()
+  const names = []
+  for (let i = 0; i < 60; i++) {
+    await doc.press('Tab')
+    const is = await on(doc)
+    if (is.text) break
+    expect(is.name, `after ${names.at(-1)}`).not.toBe('')
+    expect(is.seen, is.name).toBe(true)
+    // A field shows by its own box that it has the keys.
+    const box = await page.evaluate(() => {
+      const { boxShadow, backgroundColor } = getComputedStyle(document.activeElement)
+      const chips = document.activeElement.closest('.md-chips')
+      return boxShadow !== 'none' || backgroundColor !== 'rgba(0, 0, 0, 0)' || chips !== null
+    })
+    expect(is.ring > 0 || box, `${is.name} after ${names.at(-1)}`).toBe(true)
+    names.push(is.name)
+  }
+  expect(await doc.body.evaluate((e) => e === document.activeElement)).toBe(true)
+  // The icons, the crosses and the pen are for the arrows, as in a toolbar.
+  for (const name of ['Properties', 'Name of title', 'title', 'Name of tags', 'Add to tags', 'effort', 'updated', 'reviewed',
+    'tracker.example.com/HARB-214', 'release, as written', 'Add property']) expect(names).toContain(name)
+  expect(await doc.edited()).toBe(null)
 })
 
 test('the switch, the outline and the find bar by the keys alone', async ({ doc, page }) => {

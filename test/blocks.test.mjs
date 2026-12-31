@@ -105,14 +105,14 @@ test('the fences of a block show with the caret anywhere in it, and those of one
   assert.deepEqual(await here('a|\n\n```\nb\nc\n```'), [true, false, false, false, false, false])
   assert.deepEqual(await here('```\nb\n```\n|'), [false, false, false, true])
   assert.deepEqual(await here('a|\n\n```\nb'), [true, false, true, true])
-  assert.deepEqual(await here('---\na: 1|\n---\nb'), [true, true, true, false])
 })
 
 test('the properties at the top are no headings of the outline, and no block of the text', async () => {
   assert.deepEqual(await heads('---\ntitle: a\n---\n# A\n\n---\n\nb\n---\n'), [[1, 'A'], [2, 'b']])
   assert.deepEqual(await heads('---\n# a comment\nb: 1\n---\n\n## B'), [[2, 'B']])
   const first = (await classes('---\na: 1\n# c\n---\n\n---')).map((c) => c.split(' ')[0])
-  assert.deepEqual(first, ['md-prop', 'md-prop', 'md-prop', 'md-prop', 'md-blank', 'md-rule'])
+  // They are drawn as rows in place of their lines (`view/properties/`), so no line of theirs is drawn.
+  assert.deepEqual(first, ['md-blank', 'md-rule'])
 })
 
 test('the outline has the document’s headings, in words', async () => {

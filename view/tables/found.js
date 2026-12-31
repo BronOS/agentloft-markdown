@@ -115,8 +115,10 @@ export function partOf(was, tr) {
     b = to
     now = end
   }, true)
-  const top = propertiesEnd(startState)
-  if (top !== propertiesEnd(state) || (top > 0 && a <= top)) return null
+  const [top, now0] = [propertiesEnd(startState), propertiesEnd(state)]
+  // In the properties there is no table, and none of the text below them is read otherwise for what is typed there.
+  const within = top > 0 && b <= top && now0 === changes.mapPos(top, 1)
+  if (!within && (top !== now0 || (top > 0 && a <= top))) return null
   const [read, reads] = [readTo(startState), readTo(state)]
   if (b >= read || (reads !== Infinity && (read === Infinity || reads < changes.mapPos(read)))) return null
   const [old, tree] = [was.tree.topNode, syntaxTree(state).topNode]

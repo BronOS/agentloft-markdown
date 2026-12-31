@@ -87,7 +87,7 @@ function other(s) {
 const HIDDEN = /[\u0000-\u0008\u000a-\u001f\u007f-\u009f\u2028\u2029\ufeff\ud800-\udfff]/u
 
 /** @param {string} s without the spaces around it, which here are only what YAML takes for spaces */
-const bare = (s) => s.replace(/^[ \t]+|[ \t]+$/g, '')
+export const bare = (s) => s.replace(/^[ \t]+|[ \t]+$/g, '')
 
 // ── Reading ──
 
@@ -300,7 +300,8 @@ function valueOf(v, at, under, deep) {
     const deeper = words && v !== '' ? under.find((l) => KEY.test(bare(l.text))) : undefined
     if (deeper !== undefined) throw new Bad(deeper.from, 'it is indented and belongs to nothing above it')
     if (!deep && /^["'[{]/.test(v) && !closes([v, ...under.map((l) => l.text)].join('\n'))) {
-      throw new Bad(at, /^["']/.test(v) ? `a quote ${v.charAt(0)} is opened and not closed` : `a bracket ${v.charAt(0)} is opened and not closed`)
+      throw new Bad(at, /^["']/.test(v) ? `a quote ${v.charAt(0)} is opened and not closed`
+        : `a bracket ${v.charAt(0)} is opened and not closed`)
     }
     const list = v === '' ? block(under) : null
     return list === null ? raw : { type: 'list', style: 'block', value: '', ...list }
@@ -327,8 +328,9 @@ const oneLine = (s) => s.replace(/[\n\r\u0085\u2028\u2029]+/g, ' ').replace(new 
 /**
  * A text as YAML: without quotes when it reads back as the same text, else in them.
  * @param {string} text
- * @param {{ quote?: string, inFlow?: boolean, was?: string }} [how] `quote`: those it has already; `was`: what it was without quotes, when
- *   the person began. `12:30` had none though an older reader takes it for a number, so `12:45` gets none either.
+ * @param {{ quote?: string, inFlow?: boolean, was?: string | undefined }} [how] `quote`: those it has already;
+ *   `was`: what it was without quotes, when the person began.
+ *   `12:30` had none though an older reader takes it for a number, so `12:45` gets none either.
  */
 export function yaml(text, { quote = '', inFlow = false, was } = {}) {
   const s = oneLine(text)
@@ -394,7 +396,10 @@ export function setValue(text, row, now) {
   return text[colon] === ' ' ? [{ from: colon + 1, to: colon + 1, insert: now }] : [{ from: colon, to: colon, insert: ` ${now}` }]
 }
 
-/** A row becomes a list of these, one a line. @param {string} text @param {Row} row @param {readonly string[]} values @returns {Change[]} */
+/**
+ * A row becomes a list of these, one a line.
+ * @param {string} text @param {Row} row @param {readonly string[]} values @returns {Change[]}
+ */
 export function setList(text, row, values) {
   if (values.length === 0) return setValue(text, row, '[]')
   return [{ from: row.colon, to: row.to, insert: values.map((v) => `\n  - ${yaml(v)}`).join('') }]

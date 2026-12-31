@@ -24,6 +24,8 @@ export { AgentloftError }
  * @property {boolean} [slowSave] pictures are saved only when the test says so: `stand.save()`
  * @property {Record<string, string>} [refuses] by the name of a call, the code it is refused with, and its reason after a `/`
  * @property {boolean} [old] an agentloft before 0.12.0
+ * @property {boolean} [folded] what the backend remembers of the properties
+ * @property {number} [slowBackend] its answer takes so many milliseconds
  */
 
 const given = /** @type {Given} */ (/** @type {any} */ (globalThis).given)
@@ -132,6 +134,12 @@ const mine = {
   onEscape: on('escape'),
   openUrl: async (url) => asked('openUrl', url),
   copy: async (words) => asked('copy', words),
+  request: async (message) => {
+    asked('request', message)
+    if (given.slowBackend) await new Promise((r) => setTimeout(r, given.slowBackend))
+    return { folded: given.folded ?? false }
+  },
+  post: async (message) => asked('post', message),
 }
 export const view = new Proxy(real, { get: (of, name) => Reflect.get(name in mine ? mine : of, name) })
 

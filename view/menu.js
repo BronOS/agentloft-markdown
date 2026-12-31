@@ -63,8 +63,23 @@ const PATHS = {
   center: 'M4 6h16M7 12h10M5.5 18h13',
   right: 'M4 6h16M10 12h10M7 18h13',
   link: 'M10 14a4 4 0 006 0l3-3a4 4 0 00-6-6l-1 1M14 10a4 4 0 00-6 0l-3 3a4 4 0 006 6l1-1',
+  chev: 'M6 9l6 6 6-6',
+  close: 'M6 6l12 12M18 6L6 18',
+  warn: 'M12 4l9 16H3zM12 10v4M12 17h.01',
+  ok: 'M5 12.5l4.5 4.5L19 7.5',
+  text: 'M5 7h14M5 12h14M5 17h9',
+  list: 'M8 6h12M8 12h12M8 18h12M4 6h.01M4 12h.01M4 18h.01',
+  number: 'M10 5L8 19M17 5l-2 14M5 10h15M4 15h15',
+  checkbox: 'M5 5h14v14H5zM8.5 12l2.5 2.5 4.5-5',
+  date: 'M5 6h14v14H5zM5 10h14M9 4v4M15 4v4',
+  datetime: 'M12 4a8 8 0 100 16 8 8 0 000-16zM12 8v4l3 2',
+  tags: 'M4 5h7l9 9-6 6-10-9zM8 9h.01',
+  aliases: 'M5 18v-4a4 4 0 014-4h10M15 6l4 4-4 4',
+  raw: 'M9 4c-3 0-3 2-3 4s0 4-2 4c2 0 2 2 2 4s0 4 3 4M15 4c3 0 3 2 3 4s0 4 2 4c-2 0-2 2-2 4s0 4-3 4',
+  comment: 'M5 5h14v10H10l-4 4v-4H5z',
 }
-/** agentloft's own pictures, drawn as there. @param {keyof typeof PATHS} name */
+/** @typedef {keyof typeof PATHS} Icon */
+/** agentloft's own pictures, drawn as there. @param {Icon} name */
 export function icon(name) {
   const SVG = 'http://www.w3.org/2000/svg'
   const [svg, path] = [document.createElementNS(SVG, 'svg'), document.createElementNS(SVG, 'path')]
@@ -78,11 +93,15 @@ export function icon(name) {
 
 /**
  * @typedef {object} Item
- * @property {keyof typeof PATHS} icon
+ * @property {Icon} icon
  * @property {string} words
  * @property {() => void} press
  * @property {boolean} [off] it can do nothing here
  * @property {boolean} [on] of several, whether it is the one that is so now
+ * @property {string} [hint] what else is to be known of it
+ * @property {[string, string]} [key] the key that does the same, as it is shown and as a program reads it
+ * @property {boolean} [danger]
+ * @property {boolean} [apart] a line above it parts it from the others
  */
 
 /** Of the last one: a second click takes its place. @type {HTMLElement | null} */
@@ -106,10 +125,10 @@ export function pop(spot, words, seen, items, closed) {
     line.textContent = words
     menu.append(line)
   }
-  for (const { icon: name, words: label, press, off = false, on } of items) {
+  for (const { icon: name, words: label, press, off = false, on, hint, key, danger = false, apart = false } of items) {
     const [item, text] = [document.createElement('button'), document.createElement('span')]
     item.type = 'button'
-    item.className = 'al-mi'
+    item.className = danger ? 'al-mi al-danger' : 'al-mi'
     item.setAttribute('role', on === undefined ? 'menuitem' : 'menuitemradio')
     if (on !== undefined) item.setAttribute('aria-checked', String(on))
     item.disabled = off
@@ -117,6 +136,20 @@ export function pop(spot, words, seen, items, closed) {
     text.className = 'al-lbl'
     text.textContent = item.title = label
     item.append(icon(name), text)
+    for (const [what, words] of [['al-hint', hint], ['al-key al-hint', key?.[0]]]) {
+      if (words === undefined) continue
+      const part = document.createElement('span')
+      part.className = /** @type {string} */ (what)
+      part.textContent = words
+      if (words === key?.[0]) part.setAttribute('aria-hidden', 'true')
+      item.append(part)
+    }
+    if (key !== undefined) item.setAttribute('aria-keyshortcuts', key[1])
+    if (apart) {
+      const rule = document.createElement('hr')
+      rule.setAttribute('aria-hidden', 'true')
+      menu.append(rule)
+    }
     item.addEventListener('click', () => {
       menu.hidePopover()
       press()
@@ -135,7 +168,8 @@ export function pop(spot, words, seen, items, closed) {
   const inside = (at, size, room) => Math.max(8, Math.min(at, room - size - 8))
   menu.style.left = `${inside(spot.left, menu.offsetWidth, innerWidth)}px`
   menu.style.top = `${inside(spot.bottom + 6, menu.offsetHeight, innerHeight)}px`
-  all()[0]?.focus()
+  // Of one that is chosen among others the keys begin at it, when it is what the menu begins with.
+  ;(items[0]?.on === undefined ? all()[0] : all().find((i) => i.matches('[aria-checked=true]')) ?? all()[0])?.focus()
   return menu
 }
 

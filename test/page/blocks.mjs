@@ -49,6 +49,8 @@ Words of three.
 
 last
 `
+/** The properties are drawn in place of theirs (`properties.mjs`). */
+const BODY = TEXT.indexOf('# One')
 /** The top and the height of each line there is. */
 const lines = (doc) => doc.body.evaluate((e) => [...e.querySelectorAll(':scope > .cm-line')].map((l) => {
   const { top, height } = l.getBoundingClientRect()
@@ -78,17 +80,15 @@ test.describe(() => {
     await doc.open(TEXT)
     await doc.at('last')
     const was = await lines(doc)
-    expect(was).toHaveLength(TEXT.split('\n').length)
+    expect(was).toHaveLength(TEXT.slice(BODY).split('\n').length)
     expect(await shown(doc)).toEqual([])
-    for (let at = 0; at < TEXT.length; at = TEXT.indexOf('\n', at) + 1) {
+    for (let at = BODY; at < TEXT.length; at = TEXT.indexOf('\n', at) + 1) {
       await put(doc, at)
       expect(await lines(doc), TEXT.slice(at, at + 20)).toEqual(was)
       if (TEXT.indexOf('\n', at) < 0) break
     }
     await doc.at('const a')
     expect(await shown(doc)).toEqual(['```ts', '```'])
-    await doc.at('owner')
-    expect(await shown(doc)).toEqual(['---', '---'])
     await doc.at('code in it')
     expect(await shown(doc)).toEqual(['```', '```'])
     await doc.at('night job')
@@ -97,14 +97,15 @@ test.describe(() => {
 
   test('the caret goes through every line of every block, up and down', async ({ doc }) => {
     await doc.open(TEXT)
-    await doc.at('---')
+    await doc.at('# One')
     const count = TEXT.split('\n').length
-    for (let n = 1; n < count; n++) {
+    const first = await caretLine(doc)
+    for (let n = first; n < count; n++) {
       expect(await caretLine(doc)).toBe(n)
       await doc.press('ArrowDown')
       await doc.drawn()
     }
-    for (let n = count; n > 1; n--) {
+    for (let n = count; n > first; n--) {
       expect(await caretLine(doc)).toBe(n)
       await doc.press('ArrowUp')
       await doc.drawn()
