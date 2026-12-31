@@ -118,7 +118,7 @@ function proseOf(state, line) {
  * The words between `from` and `to`, line by line, without the spaces at their ends.
  * @param {State} state @param {number} from @param {number} to @returns {Part[]}
  */
-function wordsIn(state, from, to) {
+export function wordsIn(state, from, to) {
   const { doc } = state
   /** @type {Part[]} */
   const out = []

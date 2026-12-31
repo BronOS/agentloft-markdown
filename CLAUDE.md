@@ -74,9 +74,10 @@ daemon built.
   `test/links.test.mjs`: what it does not know is no link and stays as it is written. Words of a document reach the page only as text, and
   nothing in the page asks the web: a picture from there is a box (`test/page/pictures.mjs`).
 - What is on the clipboard may come from anybody too: its HTML is read by `DOMParser` alone, never put into the page, and only words
-  leave it (`test/page/paste.mjs`). What is not plainly a table of cells goes in as plain text, and ⌘⇧V always does.
-- A picture is in the text only once it is saved, at the place where it was pasted, wherever that is by then. An undo before that takes it
-  back. In a test on a real window nobody looks into it before agentloft's question is there: WebKit counts that as an act of the person's.
+  leave it (`test/page/paste.mjs`). What is not plainly a table of cells goes in as plain text (text with tabs always, since it may be code),
+  and ⌘⇧V always does.
+- A picture is in the text only once it is saved, at the place where it was pasted, wherever that is by then, along with its row or column
+  and behind those that were pasted there before it. An undo before that takes it back, after all that was done since. In a test on a real window nobody looks into it before agentloft's question is there: WebKit counts that as an act of the person's.
 - A mark or a list is changed only in a way that the parser reads as it was meant (`does` in `view/format.js`): random texts and lists in
   `test/keys.test.mjs` try it.
 - `view.file.openLink` is called right in the handler of the person's act, once an act. A link's title is its real address.

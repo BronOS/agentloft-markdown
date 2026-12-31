@@ -79,6 +79,8 @@ test('what is not plainly a table of cells goes in as text', async ({ doc }) => 
     ['one in another', `<table><tr><td>a</td><td>${T}</td></tr></table>`],
     ['code', '<table><tr><td>1</td><td><pre>let a</pre></td></tr></table>'],
     ['a page laid out with it', T.replace('<table', '<table role="presentation"')],
+    ['code by its style', '<table><tr><td>1</td><td style="white-space: pre">let a</td></tr><tr><td>2</td><td>let b</td></tr></table>'],
+    ['code with indents', '<table><tr><td>1</td><td style="white-space-collapse: preserve">    let a</td></tr><tr><td>2</td><td>}</td></tr></table>'],
     ['too many cells', `<table>${`<tr>${'<td>a</td>'.repeat(300)}</tr>`.repeat(300)}</table>`],
   ]) {
     await doc.open('Words ')
@@ -99,6 +101,14 @@ test('merged cells, a name over the table, one row', async ({ doc }) => {
     + '<tr><td rowspan="2">down</td><td>1</td><td>2</td></tr><tr><td>3</td><td>4</td></tr></table>'))
     .toBe('What it costs\n\n| Both |  | c |\n|---|---|---|\n| down | 1 | 2 |\n|  | 3 | 4 |\n')
   expect(await paste('<table><tr><td>a</td><td>b</td></tr></table>')).toBe('| a | b |\n|---|---|\n')
+  // A row that is not seen, over which a cell goes on, and a cell that ends with the head of the table.
+  expect(await paste('<table><tr><td rowspan="3">A</td><td>1</td></tr><tr style="display:none"><td>2</td></tr><tr><td>3</td></tr>'
+    + '<tr><td>B</td><td>4</td></tr></table>')).toBe('| A | 1 |\n|---|---|\n|  | 3 |\n| B | 4 |\n')
+  expect(await paste('<table><thead><tr><th rowspan="0">A</th><th rowspan="2">B</th></tr></thead><tbody><tr><td>1</td><td>2</td></tr></tbody>'
+    + '</table>')).toBe('| A | B |\n|---|---|\n| 1 | 2 |\n')
+  // Signs that a page has as pictures, and a cell that keeps its spaces without having any to lose.
+  expect(await paste('<table><tr><td>Tea</td><td>Done</td></tr><tr><td style="white-space: pre-wrap">green tea</td><td><img alt="\u2705" src="x.png">'
+    + '</td></tr></table>')).toBe('| Tea | Done |\n|---|---|\n| green tea | \u2705 |\n')
 })
 
 test('hostile HTML runs nothing, asks for nothing, and leaves only its words', async ({ doc, page }) => {
@@ -148,7 +158,7 @@ test('in a quote and in an item the table stays in them; in code and in a cell i
   await is(doc, TABLE)
 })
 
-test('over a whole table, and with cells that have tabs between them and no HTML', async ({ doc }) => {
+test('over a whole table, and text with tabs stays text', async ({ doc }) => {
   await doc.open(`${TABLE}\nAfter\n`)
   await doc.page.evaluate(async (n) => {
     const v = await globalThis.stand.view()
@@ -157,16 +167,13 @@ test('over a whole table, and with cells that have tabs between them and no HTML
   }, TABLE.length - 1)
   await doc.paste(SHEETS.Excel)
   await is(doc, '| Item | Cost |\n|---|---|\n| Tea<br>green | 4\\|5 |\n\nAfter\n')
-  await doc.open('Words\n\n\n')
-  await doc.press('Mod+End')
-  await doc.at('Words', { after: true })
-  await doc.paste({ 'text/plain': 'a\tb\nc\td' })
-  // Among words it is text.
-  await is(doc, 'Wordsa\tb\nc\td\n\n\n')
-  await doc.open('')
-  await doc.at('')
-  await doc.paste({ 'text/plain': 'a\tb\nc\td' })
-  await is(doc, '| a | b |\n|---|---|\n| c | d |\n')
+  // Text with tabs may be code or what a terminal says: not a sign of it changes.
+  for (const text of ['x int\t// one\ny int\t// two', '"yes"\t1\n"no"\t2', 'k\t"one\nl\ttwo"\nm\tn']) {
+    await doc.open('')
+    await doc.at('')
+    await doc.paste({ 'text/plain': text })
+    await is(doc, text)
+  }
 })
 
 test('the keys for plain text paste plain text, whatever comes', async ({ doc }) => {
@@ -212,6 +219,13 @@ test('an address over words makes a link, in the text and in a cell', async ({ d
   await is(doc, one.replace('Some', 'https://x.example and more'))
 })
 
+test('an address over a whole line leaves its mark where it is', async ({ doc }) => {
+  await doc.open('# Title\n\n- one\n')
+  await doc.body.locator('.cm-line', { hasText: 'Title' }).click({ clickCount: 3 })
+  await doc.paste({ 'text/plain': 'https://x.example' })
+  await expect.poll(async () => (await doc.text()).trimEnd()).toMatch(/^# \[Title\]\(https:\/\/x\.example\)\n/)
+})
+
 test('Reading and a read-only file take nothing', async ({ doc, page }) => {
   const text = `Some words\n\n${TABLE}`
   for (const given of [{}, { readOnly: true }]) {
@@ -228,6 +242,79 @@ test('Reading and a read-only file take nothing', async ({ doc, page }) => {
 })
 
 // ── Pictures ──
+
+const saved = (doc) => expect.poll(() => doc.page.evaluate(() => globalThis.stand.save())).toBe(1)
+const pic = (n) => `![Pasted picture](images/pasted-${n}.png)`
+
+test('pictures that wait at one place come in the order in which they were pasted', async ({ doc }) => {
+  await doc.open(`One\n\n${TABLE}`, { slowSave: true })
+  await doc.at('One', { after: true })
+  await doc.paste({}, [shot])
+  await doc.paste({}, [shot])
+  await cells(doc, 1, 0).click()
+  await doc.press('End')
+  await doc.paste({}, [shot])
+  await doc.paste({}, [shot])
+  for (let left = 4; left > 0;) left -= await doc.page.evaluate(() => globalThis.stand.save())
+  await is(doc, `One\n${pic(1)}\n${pic(2)}\n\n${TABLE.replace('Tea', `Tea ${pic(3)} ${pic(4)}`)}`)
+})
+
+test('undo takes back what came after a picture first, then the picture that waits, and then what was before it', async ({ doc }) => {
+  await doc.open('One', { slowSave: true })
+  await doc.at('One', { after: true })
+  await doc.type(' x')
+  await doc.paste({}, [shot])
+  await doc.type(' y')
+  await is(doc, 'One x y')
+  await doc.press('Mod+z')
+  await is(doc, 'One x')
+  await doc.press('Mod+z')
+  await saved(doc)
+  await expect.poll(async () => (await doc.calls('savePicture')).length).toBe(1)
+  await doc.drawn()
+  await is(doc, 'One x')
+  await doc.press('Mod+z')
+  await is(doc, 'One')
+})
+
+test('a picture that waits goes along with its row and its column, and away with them', async ({ doc }) => {
+  const T = '| a | b |\n|---|---|\n| c | d |\n| e | f |\n'
+  const act = async (kind, words) => {
+    const { x, y, width, height } = await cells(doc, 1, 0).boundingBox()
+    await doc.page.mouse.move(x + width / 2, y + height / 2)
+    await doc.drawn()
+    await doc.page.locator(`.md-${kind === 'row' ? 'rh' : 'ch'}`).click()
+    await doc.page.locator('.md-pop .al-mi', { hasText: words }).click()
+    await expect(doc.page.locator('.md-pop[role=menu]')).toHaveCount(0)
+  }
+  for (const [kind, words, out, undo] of [
+    ['row', 'Move down', `| a | b |\n|---|---|\n| e | f |\n| c ${pic(1)} | d |\n`, T],
+    ['column', 'Move right', `| b | a |\n|---|---|\n| d | c ${pic(1)} |\n| f | e |\n`, T],
+    ['row', 'Delete the row', '| a | b |\n|---|---|\n| e | f |\n', null],
+    ['column', 'Delete the column', '| b |\n|---|\n| d |\n| f |\n', null],
+  ]) {
+    for (const back of undo === null ? [false] : [false, true]) {
+      await doc.open(T, { slowSave: true })
+      await cells(doc, 1, 0).click()
+      await doc.press('End')
+      await doc.paste({}, [shot])
+      await act(kind, words)
+      if (back) await doc.press('Mod+z')
+      await saved(doc)
+      await expect.poll(async () => (await doc.calls('savePicture')).length).toBe(1)
+      await doc.drawn()
+      await is(doc, back ? T.replace('c', `c ${pic(1)}`) : out)
+    }
+  }
+})
+
+test('a picture over all that is selected takes its place, a table at its start too', async ({ doc }) => {
+  await doc.open(`${TABLE}\nMore words\n`)
+  await doc.at('More')
+  await doc.press('Mod+a')
+  await doc.paste({}, [shot])
+  await is(doc, pic(1))
+})
 
 test('a pasted picture is saved and shown, in the text and in a cell, each one step of undo', async ({ doc }) => {
   await doc.open(`Some words\n\n${TABLE}`, { pictures: { 'images/pasted-1.png': PNG, 'images/pasted-2.png': PNG } })
@@ -331,6 +418,10 @@ test('what cannot be saved is said in words, and leaves nothing in the text', as
   await paste('One', [{ name: 'a.svg', type: 'image/svg+xml', base64: btoa('<svg onload="alert(1)"/>') }], kinds)
   await paste('One', [{ name: 'a.heic', type: 'image/heic', base64: PNG }], kinds)
   await paste('code', [shot], 'There is no picture in code. Put it beside it')
+  await doc.open('One\n\n```\ncode\n```\n\nRun `npm run` or [this](x.md)\n')
+  await paste('npm', [shot], 'There is no picture in code. Put it beside it')
+  await paste('x.', [shot], 'There is no picture in an address. Put it beside it')
+  await doc.open('One\n\n```\ncode\n```\n')
   expect(await doc.calls('savePicture')).toEqual([])
   const refuse = (code) => doc.page.evaluate((c) => globalThis.stand.refuse({ savePicture: c }), code)
   await refuse('limited')

@@ -59,6 +59,30 @@ function moved(was, now, { kind, from, to }, place) {
 }
 
 /**
+ * Where something that waits for its place is after a move of a row or a column: it goes along. Null when its cell is deleted.
+ * @template {Place & { c?: number }} P `c`: the column of a cell that its row does not have, and then the place is where the row begins
+ * @param {State} was @param {State} state @param {Move} move @param {P} place @param {P} mapped where it is by the changes alone
+ * @returns {P | null}
+ */
+export function placeAfter(was, state, move, place, mapped) {
+  const old = tableOf(was, move)
+  const r = old?.rows.findIndex((row) => place.from >= row.from && place.to <= row.to) ?? -1
+  const row = old?.rows[r]
+  if (!old || row === undefined) return mapped
+  const { kind, from, to } = move
+  const c = place.c ?? row.cells.findIndex((cell) => place.from >= cell.from && place.to <= cell.to)
+  if (from === to) {
+    if (from === (kind === 'row' ? r : c)) return null
+    return kind === 'column' && place.c !== undefined && c > from ? { ...mapped, c: c - 1 } : mapped
+  }
+  const now = tableOf(state, move)
+  if (now === null) return mapped
+  if (kind === 'row' || place.c === undefined) return { ...mapped, ...moved(old, now, move, place) }
+  const at = now.rows[r]?.from ?? mapped.from
+  return { ...mapped, from: at, to: at, c: after(c, from, to) }
+}
+
+/**
  * The file for the SDK's editor, and what makes the notes go along.
  * @param {OpenFile} file
  */

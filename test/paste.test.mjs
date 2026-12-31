@@ -6,8 +6,8 @@ import { test } from 'node:test'
 import * as sdk from '/sdk/1/editor.js'
 import { stateOf } from '../testkit/node.mjs'
 import { meaningOf } from '../view/links.js'
-import { gridOf, linkOver, sheetOfTabs, tableIn } from '../view/paste.js'
-import { linksAt, linkTo, picturesOf } from '../view/saving.js'
+import { gridOf, linkOver, tableIn } from '../view/paste.js'
+import { linksAt, linkTo, picturesOf, textAt } from '../view/saving.js'
 import { fromSource, parsedTo, tableAt } from '../view/tables/edits.js'
 import { tables } from '../view/tables/found.js'
 
@@ -31,22 +31,16 @@ test('merged cells have their words in the first place, and nothing is left at t
   assert.deepEqual(gridOf([[cell('a', 1, 99), cell('b')], [cell('c')]]), [['a', 'b'], ['', 'c']])
   assert.deepEqual(gridOf([[cell('a'), cell('b'), cell('')], [cell('c'), cell(''), cell('')], [cell('', 3)]]), [['a', 'b'], ['c', '']])
   assert.deepEqual(gridOf([[cell(''), cell('')]]), [])
+  // A row that is not seen has its cells, and what goes on below it does; none goes on into the next part of the table.
+  const about = (ends, hidden = []) => (r) => ({ end: ends[r], seen: !hidden.includes(r) })
+  assert.deepEqual(gridOf([[cell('A', 1, 3), cell('1')], [cell('2')], [cell('3')], [cell('B'), cell('4')]], about([4, 4, 4, 4], [1])),
+    [['A', '1'], ['', '3'], ['B', '4']])
+  for (const high of [0, 2, 9]) {
+    assert.deepEqual(gridOf([[cell('A', 1, high), cell('B')], [cell('1'), cell('2')]], about([1, 2])), [['A', 'B'], ['1', '2']])
+  }
   // Too many, and that is known before they are all made.
   assert.equal(gridOf(Array.from({ length: 1000 }, () => Array.from({ length: 1000 }, () => cell('x', 1000, 1000)))), null)
   assert.equal(gridOf(Array.from({ length: 10_001 }, () => [cell('x'), cell('y')])), null)
-})
-
-test('cells with tabs between them', () => {
-  const of = (text) => sheetOfTabs(text)?.cells ?? null
-  assert.deepEqual(of('a\tb\nc\td'), [['a', 'b'], ['c', 'd']])
-  assert.deepEqual(of('a\tb\r\nc\t\r\n'), [['a', 'b'], ['c', '']])
-  assert.deepEqual(of('a\t"b\nand ""more"""\nc\td'), [['a', 'b\nand "more"'], ['c', 'd']])
-  assert.deepEqual(of('5" nail\tb\nc\td'), [['5" nail', 'b'], ['c', 'd']])
-  assert.deepEqual(of('"a\tb\nc\td'), [['"a', 'b'], ['c', 'd']])
-  // One row, one column, lines that have not as many, code.
-  for (const text of ['a\tb', 'a\nb', 'a\tb\nc', 'if x\t{\n\tgo\t}', '\ta\tb\n\tc\td', '', 'a\tb\n\nc\td', 'a\t\nb\t']) {
-    assert.equal(of(text), null, JSON.stringify(text))
-  }
 })
 
 const TWO = { title: '', cells: [['a', 'b'], ['c', 'd']] }
@@ -76,9 +70,26 @@ test('a table has lines of its own, in the quote or the item that one is in, and
   assert.equal(await pasted('^', { title: '', cells: [['a', 'b']] }), '| a | b |\n|---|---|\n^')
 })
 
+/** Places that a block would cut in two. */
+const CUT = ['a `co^de` b', '[b](x^y.md)', '[b](^xy.md)', '[b]^(xy.md)', '[b](x.md "a^b")', '![a^b](x.png)', 'a <!-- ^ --> b', 'a <b cl^ass="x">',
+  '<https://x.exa^mple>', 'https://x.exa^mple', '[a]: x^y.md']
+
+test('no picture where it would only be text; beside it and in the words of a link there is one', async () => {
+  const of = async (marked) => {
+    const state = await stateAt(marked)
+    const { from, to } = state.selection.main
+    return textAt(state, from, to)
+  }
+  for (const marked of [...CUT, '```\n^\n```', '---\nname: ^\n---\n']) assert.notEqual(await of(marked), null, marked)
+  assert.equal(await of('| a | b |\n|---|---|\n| `c^d` | e |'), 'code')
+  assert.equal(await of('a `b «c` d» e'), 'code')
+  for (const marked of ['a ^`code` b', 'a `code`^ b', 'a «`code`» b', '[a^b](x.md)', '[b](x.md)^', '^![a](x.png)', '«```\ncode\n```»', '**a^b**',
+    '| a | b |\n|---|---|\n| c^ | e |']) assert.equal(await of(marked), null, marked)
+})
+
 test('no table in code, in another table, or in the properties', async () => {
   for (const marked of ['```\n^\n```', '```\na^', '    code^', '| a | b |\n|---|---|\n| c^ | d |', '|«a | b |\n|---|---|\n| c | d |\n\nMore»',
-    '---\nname: ^\n---\n', '<!-- ^ -->', '<pre>\n^\n</pre>']) assert.equal(await pasted(marked), null, marked)
+    '---\nname: ^\n---\n', '<!-- ^ -->', '<pre>\n^\n</pre>', ...CUT, 'a «b `c» d` e', 'a `b «c` d» e']) assert.equal(await pasted(marked), null, marked)
 })
 
 test('a cell says what it said in the sheet', async () => {
@@ -150,6 +161,10 @@ test('an address over words makes a link of them', async () => {
   assert.equal(await over('«a»', `${URL}_(b)`), `[a](${URL}_(b))`)
   assert.equal(await over('«a»', `${URL})b(`), `[a](${URL}%29b%28)`)
   assert.equal(await over('«a»', `${URL}\\<b>`), `[a](${URL}%5C%3Cb%3E)`)
+  // The mark of a line stays what it is.
+  for (const mark of ['# ', '- ', '1. ', '- [ ] ', '> ', '> - ', '> [!note] ']) assert.equal(await over(`«${mark}one»`, URL), `${mark}[one](${URL})`)
+  assert.equal(await over('«# one #»', URL), `# [one](${URL}) #`)
+  assert.equal(await over('see «1. one»', URL), `see [1. one](${URL})`)
   for (const [marked, address] of [
     ['a^b', URL], ['«a»', 'words'], ['«a»', `${URL} and more`], ['«a»', 'javascript:alert(1)'], ['«a»', '/etc/passwd'], ['«a»', 'file:///x'],
     ['`«a»`', URL], ['```\n«a»\n```', URL], ['[«a»](b.md)', URL], ['«a\n\nb»', URL], ['**«a** b»', URL], ['«a]»', URL], ['« »', URL],
@@ -205,6 +220,13 @@ test('links to pictures get lines of their own, and in a cell they stay in it', 
   assert.equal(await put('| a | b |\n|---|---|\n| one «two» three | d |'), `| a | b |\n|---|---|\n| one ${A}^ three | d |`)
   assert.equal(await put('| a | b |\n|---|---|\n| ^ | d |', [A, A]), `| a | b |\n|---|---|\n| ${A} ${A}^ | d |`)
   assert.equal(await put('| a | b |\n|---|---|\n| c^ |', [A], 1), `| a | b |\n|---|---|\n| c | ${A}^ |`)
+  // A whole table that is selected goes, also with more; of a part of it nothing does.
+  const T = '| a | b |\n|---|---|\n| c | d |'
+  assert.equal(await put(`«${T}»`), `${A}^`)
+  assert.equal(await put(`«${T}\n\nMore words»`), `${A}^`)
+  assert.equal(await put(`One\n\n«${T}\n\nMore» words`), `One\n\n${A}^\nwords`)
+  assert.equal(await put(`«One\n\n${T}»`), `${A}^`)
+  assert.equal(await put(`«One\n\n${T.replace('c', 'c»')}\n\nTwo`), `One\n\n${T.replace('c', `c ${A}^`)}\n\nTwo`)
   // In Source the table is its lines.
   const state = await stateAt('| a | b |\n|---|---|\n| c^ | d |')
   const { changes, caret } = linksAt(state, state.selection.main, [A])

@@ -362,18 +362,22 @@ test('what comes after an item that goes out is in it then', async () => {
     ['- a\n  - b^\n  - c', '- a\n- b^\n  - c'],
     ['- a\n  1. b\n  2. c^\n  3. d\n  4. e', '- a\n  1. b\n- c^\n  1. d\n  2. e'],
     ['- a\n  - b^\n    - x\n  - c', '- a\n- b^\n  - x\n  - c'],
+    ['9. a\n   - b^\n\n   text of a\n10. c', '9. a\n10. b^\n\n    text of a\n11. c'],
+    ['99. a\n    - b^\n\n    text of a\n100. c', '99. a\n100. b^\n\n     text of a\n101. c'],
+    ['- a\n  - b^\n  - c\n\n  ```\n  code\n    more\n  ```', '- a\n- b^\n  - c\n\n  ```\n  code\n    more\n  ```'],
   ])
 })
 
-/** Each item's words, and how many it is in. */
+/** The words of each item, and how many it is in; those of a paragraph (`p`) in one too. */
 const outline = (state) => {
   const all = []
   syntaxTree(state).iterate({
     enter(n) {
-      if (n.name !== 'ListItem') return
+      const [own] = /^p\d+/.exec(state.sliceDoc(n.from, n.to)) ?? []
+      if (n.name !== 'ListItem' && (n.name !== 'Paragraph' || own === undefined)) return
       let depth = 0
       for (let up = n.node.parent; up !== null; up = up.parent) if (up.name === 'ListItem') depth++
-      all.push({ word: /w\d+/.exec(state.sliceDoc(n.from, n.to))?.[0], depth })
+      all.push({ word: n.name === 'Paragraph' ? own : /w\d+/.exec(state.sliceDoc(n.from, n.to))?.[0], depth })
     },
   })
   return all
@@ -402,6 +406,11 @@ test('any list: an item goes one level with all that is in it, and no other one 
       at.words = at.column + mark.length + 1
       lines.push(`${quote}${' '.repeat(at.column)}${mark} w${n}`)
       if (luck.next(5) === 0) lines.push(`${quote}${' '.repeat(at.words)}more`)
+      if (luck.next(5) === 0) {
+        // A paragraph of its own, in this item or in one that it is in.
+        levels.length = 1 + luck.next(depth + 1)
+        lines.push(quote.trimEnd(), `${quote}${' '.repeat(levels.at(-1).words)}p${n}`, quote.trimEnd())
+      }
     }
     const text = lines.join('\n')
     const from = luck.next(text.length + 1)
@@ -412,6 +421,7 @@ test('any list: an item goes one level with all that is in it, and no other one 
     const { main } = state.selection
     const last = state.doc.lineAt(main.to)
     const chosen = was.filter(({ word }) => {
+      if (word.startsWith('p')) return false
       const line = state.doc.lineAt(text.search(new RegExp(`${word}\\b`)))
       return line.to >= main.from && line.from <= main.to && (main.empty || line.number !== last.number || last.from !== main.to)
     }).map((x) => x.word)
@@ -424,7 +434,7 @@ test('any list: an item goes one level with all that is in it, and no other one 
       while (end < want.length && was[end].depth > own) end++
       const now = want[i].depth
       const above = want.slice(0, i).findLast((x) => x.depth <= now)
-      if (out ? now > 0 : above?.depth === now) for (let k = i; k < end; k++) want[k].depth += out ? -1 : 1
+      if (out ? now > 0 : above?.depth === now && above.word.startsWith('w')) for (let k = i; k < end; k++) want[k].depth += out ? -1 : 1
       i = end - 1
     }
     const done = moveItems(state, out)

@@ -135,6 +135,12 @@ function moveAll(state, items, out) {
   const last = /** @type {Node} */ (items.at(-1))
   const inner = itemsOf(listIn(last)).map((x) => read(state, x))
   const below = inner[0] && inner[0].column + words - read(state, last).words
+  // So is what else stands below them in the item that they leave: a paragraph, code, a table.
+  const list = /** @type {Node} */ (first.parent)
+  const quotes = is.lead.split('>').length - 1
+  for (let n = state.doc.lineAt(list.to).number + 1; n <= state.doc.lineAt(holds.to).number; n++) {
+    changes.push(...shift(state, state.doc.line(n), quotes, words - next.words, next.words))
+  }
   // Below words only a list that begins with 1 is one.
   let [start, was] = [(inner.at(-1)?.number ?? -1) < 0 ? 1 : 0, 0]
   for (const item of siblings.filter((x) => x.from > last.from)) {

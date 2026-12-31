@@ -1,11 +1,12 @@
 // What is pasted. Cells of a sheet or of a page become a table, an address over words makes a link of them, and a picture is saved
 // (`saving.js`). Anybody may have written what is on the clipboard: its HTML is read by a parser that runs nothing and asks for nothing,
-// and only words leave it. Where it is not plainly a table of cells, the plain text goes in as it always did.
+// and only words leave it. Where it is not plainly a table of cells, the plain text goes in as it always did: so does text with tabs, which
+// may be code or what a terminal says. Every program with sheets gives HTML too.
 
 import * as sdk from '/sdk/1/editor.js'
-import { propertiesEnd } from './live/lines.js'
+import { wordsIn } from './format.js'
 import { meaningOf } from './links.js'
-import { picturesOf, savePictures } from './saving.js'
+import { picturesOf, savePictures, textAt } from './saving.js'
 import { parsedTo, tableAt, tableFromCells } from './tables/edits.js'
 import { canType } from './tables/found.js'
 
@@ -36,8 +37,12 @@ const BLOCK = /^(?:P|DIV|LI|[UOD]L|D[DT]|H[1-6]|BLOCKQUOTE|SECTION|ARTICLE|FIGUR
 const isUnseen = (e) => UNSEEN.has(e.nodeName.toUpperCase()) || e.hasAttribute('hidden')
   || /(?:^|;)\s*display\s*:\s*none/i.test(e.getAttribute('style') ?? '')
 
-/** The words that one reads in an element, with its lines. @param {Element} top @param {Element | null} [but] not those in here */
-function wordsOf(top, but = null) {
+/**
+ * The words that one reads in an element, with its lines.
+ * @param {Element} top @param {Element | null} [but] not those in here @param {boolean} [signs] and what its pictures say: a page has ticks
+ *   and smileys as pictures
+ */
+function wordsOf(top, but = null, signs = true) {
   let out = ''
   const walk = (/** @type {Element} */ of) => {
     for (const n of of.childNodes) {
@@ -45,6 +50,7 @@ function wordsOf(top, but = null) {
       if (n.nodeType !== ELEMENT || n === but) continue
       const e = /** @type {Element} */ (n)
       if (isUnseen(e)) continue
+      if (signs && e.nodeName === 'IMG') out += (e.getAttribute('alt') ?? '').replace(/\s+/g, ' ')
       const line = e.nodeName === 'BR' || BLOCK.test(e.nodeName) ? '\n' : ''
       out += line
       walk(e)
@@ -61,17 +67,20 @@ const tidy = (text) => text.replace(/[^\P{Cc}\n]/gu, ' ').replace(/ {2,}/g, ' ')
  * Cells as they stand in rows, some over several rows or columns: their words come in the first place, and the others are empty. Empty
  * rows and columns at the end go. Null when there are too many.
  * @param {readonly (readonly { words: string, wide: number, high: number }[])[]} rows `high` is 0 for down to the end
+ * @param {(r: number) => { end: number, seen: boolean }} [about] a row that is not seen has its cells all the same, which go on below it;
+ *   and none goes on after `end`, the first row of the table's next part
  * @returns {string[][] | null}
  */
-export function gridOf(rows) {
+export function gridOf(rows, about = () => ({ end: rows.length, seen: true })) {
   /** @type {string[][]} */
   const grid = rows.map(() => [])
   let count = 0
   for (const [r, row] of rows.entries()) {
     let c = 0
+    const { end } = about(r)
     for (const { words, wide, high } of row) {
       while (grid[r]?.[c] !== undefined) c++
-      const down = Math.min(high === 0 ? rows.length : r + high, rows.length)
+      const down = Math.min(high === 0 ? end : r + high, end)
       count += (down - r) * wide
       if (count > 4 * MOST_CELLS) return null
       for (let y = r; y < down; y++) {
@@ -80,7 +89,7 @@ export function gridOf(rows) {
       }
     }
   }
-  const full = grid.map((row) => Array.from(row, (w) => w ?? ''))
+  const full = grid.filter((_, r) => about(r).seen).map((row) => Array.from(row, (w) => w ?? ''))
   while (full.length > 0 && full.at(-1)?.every((w) => w === '')) full.pop()
   const width = Math.max(0, ...full.map((row) => row.findLastIndex((w) => w !== '') + 1))
   return width * full.length > MOST_CELLS ? null : full.map((row) => Array.from({ length: width }, (_, c) => row[c] ?? ''))
@@ -88,6 +97,16 @@ export function gridOf(rows) {
 
 /** One column of words is a text: a list, or a page of code with its numbers left out. @param {readonly string[][]} cells */
 const isSheet = (cells) => (cells[0] ?? []).filter((_, c) => cells.some((row) => row[c] !== '')).length > 1
+
+/**
+ * Whether a table shows code: its spaces mean something there, and a table of Markdown has none of them. A cell of a sheet may keep its
+ * spaces too, so with that style alone it is code only where there are some to lose.
+ * @param {Element} table
+ */
+const isCode = (table) => table.querySelector('pre') !== null || [...table.querySelectorAll('[style]')].some((e) => {
+  const [, how = ''] = /(?:^|;)\s*white-space(?:-collapse)?\s*:\s*([\w-]+)/i.exec(e.getAttribute('style') ?? '') ?? []
+  return /^pre$/i.test(how) || (/^(?:pre|break-spaces)/i.test(how) && /^[ \t]+\S|\S(?:\t| {2,})\S/m.test(e.textContent ?? ''))
+})
 
 /** @param {string} html */
 const parsed = (html) => new DOMParser().parseFromString(html, 'text/html')
@@ -100,38 +119,21 @@ export function sheetOf(html) {
   if (html.length > MOST_HTML || !/<t[dh][\s>]/i.test(html)) return null
   const { body } = parsed(html)
   const [table, more] = body.querySelectorAll('table')
-  if (table === undefined || more !== undefined || table.querySelector('pre') !== null) return null
+  if (table === undefined || more !== undefined || isCode(table)) return null
   if (/^(?:presentation|none)$/.test(table.getAttribute('role') ?? '') || wordsOf(body, table) !== '') return null
-  const rows = [...table.rows].filter((tr) => !isUnseen(tr) && !(tr.parentElement && isUnseen(tr.parentElement)))
+  const rows = [...table.rows]
   if (rows.length > MOST_CELLS) return null
+  /** @type {{ end: number, seen: boolean }[]} */
+  const about = []
+  for (let r = rows.length - 1; r >= 0; r--) {
+    const [part, next] = [rows[r]?.parentElement, rows[r + 1]?.parentElement]
+    const seen = !isUnseen(/** @type {Element} */ (rows[r])) && !(part && isUnseen(part))
+    about[r] = { end: part === next ? about[r + 1]?.end ?? rows.length : r + 1, seen }
+  }
   const cells = gridOf(rows.map((tr) => [...tr.cells].filter((td) => !isUnseen(td))
-    .map((td) => ({ words: wordsOf(td), wide: td.colSpan, high: td.rowSpan }))))
+    .map((td) => ({ words: wordsOf(td), wide: td.colSpan, high: td.rowSpan }))), (r) => /** @type {(typeof about)[0]} */ (about[r]))
   if (cells === null || !isSheet(cells)) return null
   return { title: table.caption && !isUnseen(table.caption) ? wordsOf(table.caption).replaceAll('\n', ' ') : '', cells }
-}
-
-/**
- * Cells with a tab between them, as a program writes them that has no HTML. Code is indented with tabs, or its lines have not as many each.
- * @param {string} text @returns {Sheet | null}
- */
-export function sheetOfTabs(text) {
-  const lines = text.replace(/\r\n?/g, '\n').replace(/\n+$/, '')
-  if (!/^[^\s][^]*\t/.test(lines)) return null
-  /** @type {string[][]} */
-  const cells = [[]]
-  // In quotes a cell may have line breaks and tabs, and a quote is two.
-  const CELL = /("(?:[^"]|"")*"|[^\t\n]*)(\t|\n|$)/y
-  for (let more = true; more;) {
-    const [all = '', cell = '', end] = CELL.exec(lines) ?? []
-    // A quote in the middle.
-    if (end === undefined) return null
-    cells.at(-1)?.push(tidy(/^".*"$/s.test(cell) && all.length > 1 ? cell.slice(1, -1).replaceAll('""', '"') : cell))
-    if (end === '\n') cells.push([])
-    more = end !== ''
-  }
-  const width = cells[0]?.length ?? 0
-  const even = cells.length > 1 && cells.every((row) => row.length === width && row[0] !== '')
-  return even && width * cells.length <= MOST_CELLS && isSheet(cells) ? { title: '', cells } : null
 }
 
 // ── Where it goes ──
@@ -182,7 +184,7 @@ export function blockAt({ doc }, from, to, write, apart) {
 export function tableIn(state, { title, cells }) {
   const { from, to } = state.selection.main
   const { doc } = state
-  if (from < propertiesEnd(state)) return null
+  if (textAt(state, from, to) !== null) return null
   for (const pos of [from, to]) {
     const table = tableAt(state, pos)
     if (table !== null && (from > table.from || to < table.to)) return null
@@ -223,16 +225,17 @@ function linked(address) {
  */
 export function linkOver(state, from, to, pasted) {
   const address = pasted.trim()
-  const over = state.sliceDoc(from, to)
-  const words = over.trim()
-  if (words === '' || words.includes('\n') || !/^(?:https?:\/\/|mailto:|www\.)\S+$/i.test(address)) return null
+  // Without the mark of a heading or an item, which would be only a sign in the link's words.
+  const [part, more] = wordsIn(state, from, to)
+  if (part === undefined || more !== undefined || !/^(?:https?:\/\/|mailto:|www\.)\S+$/i.test(address)) return null
+  const { from: start, to: stop } = part
+  const words = state.sliceDoc(start, stop)
   if (meaningOf(words, true) !== null || meaningOf(linked(address)) === null) return null
-  const start = from + over.indexOf(words)
   // Of two links, one in the other, only the inner one would be left.
   for (let n = /** @type {Node | null} */ (syntaxTree(state).resolveInner(start, 1)); n !== null; n = n.parent) {
     if ((n.name === 'Link' || n.name === 'Image') && n.getChild('URL') !== null) return null
   }
-  const changes = { from: start, to: start + words.length, insert: `[${words}](${linked(address)})` }
+  const changes = { from: start, to: stop, insert: `[${words}](${linked(address)})` }
   const end = start + changes.insert.length
   const then = parsedTo(state.update({ changes, filter: false }).state, end)
   let node = /** @type {Node | null} */ (then && syntaxTree(then).resolveInner(start, 1))
@@ -273,12 +276,6 @@ const asPlain = ViewPlugin.fromClass(class {
 /** @param {DataTransfer} data */
 const textOf = (data) => data.getData('text/plain') || data.getData('text/uri-list')
 
-/** An empty line, but for the marks of its quotes and its item. @param {State} state */
-function isBare({ doc, selection: { main } }) {
-  const { text } = doc.lineAt(main.head)
-  return main.empty && FRONT.exec(text)?.[0] === text
-}
-
 /** What is pasted into the text. */
 export const pasting = [
   asPlain,
@@ -296,13 +293,13 @@ export const pasting = [
         return true
       }
       const html = data.getData('text/html')
-      const pictures = picturesOf(data, () => wordsOf(parsed(html).body))
+      const pictures = picturesOf(data, () => wordsOf(parsed(html).body, null, false))
       if (pictures.length > 0) {
         savePictures(view, pictures, { from: main.from, to: main.to }, 'input.paste')
         return true
       }
       if (ranges.length > 1) return false
-      const sheet = sheetOf(html) ?? (html === '' && isBare(state) ? sheetOfTabs(text) : null)
+      const sheet = sheetOf(html)
       const table = sheet && tableIn(state, sheet)
       if (table !== null) {
         put(view, table.changes, table.caret)
@@ -328,7 +325,7 @@ export const pastingIn = (view, at) => EditorView.domEventHandlers({
     if (data === null || cell === null) return false
     const plain = view.plugin(asPlain)?.asked()
     const { from, to } = ed.state.selection.main
-    const pictures = plain ? [] : picturesOf(data, () => wordsOf(parsed(data.getData('text/html')).body))
+    const pictures = plain ? [] : picturesOf(data, () => wordsOf(parsed(data.getData('text/html')).body, null, false))
     if (pictures.length > 0) {
       savePictures(view, pictures, { from: cell.from + from, to: cell.from + to, ...(cell.missing ? { c: cell.c } : {}) }, 'input.paste')
       return true
