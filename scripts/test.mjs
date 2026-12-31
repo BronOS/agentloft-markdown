@@ -6,6 +6,7 @@
 //   node scripts/test.mjs page …       the page by itself, in Chromium and WebKit at once: test/page/
 //   node scripts/test.mjs bytes …      every .md file of agentloft, shown in each mode: not a byte of it changes
 //   node scripts/test.mjs e2e …        a real window on a daemon of its own: e2e/
+//   node scripts/test.mjs pictures     draws card.png and takes screenshot.png again (e2e/pictures); look at them before a commit
 //
 // What follows `page`, `bytes` or `e2e` picks: a file's name, an engine (`chromium`, `webkit`), `-g "words of a test's name"`, or any other
 // option of Playwright's:
@@ -85,18 +86,22 @@ const suites = {
   },
   page: () => playwright('testkit/page/playwright.config.mjs'),
   bytes: () => playwright('testkit/page/playwright.config.mjs', { PAGE_TESTS: 'bytes' }),
-  e2e: () => {
+  pictures: () => {
+    run(process.execPath, [join(AGENTLOFT, 'scripts/render-plugin-cards'), join(PLUGIN, 'e2e/pictures/card.svg'), join(PLUGIN, 'card.png')])
+    suites.e2e('e2e/pictures')
+  },
+  e2e: (config = 'e2e') => {
     const bin = process.env.AGENTLOFT_BIN_DIR ?? join(AGENTLOFT, 'target/debug')
     for (const name of ['agentloft-daemon', 'aloft', 'stand-in-agent']) {
       needs(join(bin, name), 'run pnpm -C client build, then cargo build -p agentloft-daemon -p aloft -p stand-in-agent')
     }
-    playwright('e2e')
+    playwright(config)
   },
 }
 
 if (what === 'all') for (const name of ['node', 'lint', 'types']) suites[name]()
 else if (suites[what]) suites[what]()
 else {
-  console.error(`No suite “${what}”: node, lint, types, page, bytes, e2e.`)
+  console.error(`No suite “${what}”: node, lint, types, page, bytes, e2e, pictures.`)
   process.exit(1)
 }

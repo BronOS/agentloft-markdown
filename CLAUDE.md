@@ -3,7 +3,7 @@
 `bronos.markdown`: a `.md` file opens as a document that is read and typed in at once, one file at a time, in three modes: Live, Source,
 Reading. In the agentloft checkout (`../agentloft`): `docs/design/023-markdown/design.md` is the design, `docs/ux/screens/markdown.html`
 the approved mock-up (what it shows is what is built), `docs/plugins/guide.md` the plugin API. Change nothing there from here. The plan is
-in `docs/plans/`. It needs agentloft 0.12.0.
+in `docs/plans/completed/`. It needs agentloft 0.12.0.
 
 ## Layout
 
@@ -45,6 +45,7 @@ in `docs/plans/`. It needs agentloft 0.12.0.
 - `testkit/page/`: the bare page. `test.mjs` gives a test `doc` (open a text, type, press, switch the mode, ask what was handed over),
   `view.js` stands in for the window's side of `view.file`. The editor, the stylesheet and the frame's CSP are agentloft's.
 - `e2e/`: a real window on a test daemon with throwaway data. `markdown.ts` starts it: `Loft.start()`, then `project(page, files)`.
+  `e2e/pictures/` draws `card.png` (from `card.svg`) and takes `screenshot.png`.
 
 ## Commands
 
@@ -56,13 +57,14 @@ daemon built.
 - `node scripts/test.mjs bytes [chromium|webkit]`: about a minute for both. After any change of what is drawn.
 - `node scripts/test.mjs e2e [file] [chromium|webkit] [-g "words"]`: only for what core alone can answer (saving, keys, links, pictures,
   notes).
+- `node scripts/test.mjs pictures`: after the look changed; look at both pictures before a commit.
 
 ## Rules
 
 - **The editor's text is always the file.** Drawing is decorations only; an edit is a change of the document, as small as it can be.
 - **How much to test** (the owner's rule): while working, only the tests of the code you changed; before the commit, the page tests of the
-  changed behaviour once in each engine that matters; after a small correction, only what failed or what it touches. All suites once, in
-  task 12.
+  changed behaviour once in each engine that matters; after a small correction, only what failed or what it touches. All suites once, at
+  the end of a big piece of work.
 - **A block is as high with the caret in it as without.** It is a box out of its lines' own boxes, never a piece in place of them; its
   fences are always there, with room for them in Live and thinner in Reading, and only their characters come and go
   (`test/page/blocks.mjs`).
