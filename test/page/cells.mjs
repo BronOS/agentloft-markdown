@@ -286,6 +286,33 @@ test('the file changes on disk while one types in a cell', async ({ doc }) => {
   expect(await doc.text()).toContain('z')
 })
 
+test('a row that begins like the open one is put above it on disk, or takes its place: the next key goes into the own row', async ({ doc }) => {
+  const at = (/** @type {string} */ rows) => `| Status | Task |\n|---|---|\n${rows}\nText\n`
+  const mine = '| open | write docs |\n'
+  await doc.open(at(`${mine}| done | release |\n`))
+  await end(doc, 1, 0)
+  await doc.disk(at(`| open | fix login |\n${mine}| done | release |\n`))
+  await isOn(doc, '2,0')
+  await doc.type('!')
+  expect(await doc.text()).toBe(at('| open | fix login |\n| open! | write docs |\n| done | release |\n'))
+
+  // Two rows change places, and the first letters are the same.
+  await doc.open(at(`${mine}| open | fix login |\n`))
+  await end(doc, 1, 0)
+  await doc.disk(at(`| open | fix login |\n${mine}`))
+  await isOn(doc, '2,0')
+  await doc.type('!')
+  expect(await doc.text()).toBe(at('| open | fix login |\n| open! | write docs |\n'))
+
+  // One that is the same all through: nobody can tell, and the cell closes.
+  await doc.open(at(mine))
+  await end(doc, 1, 0)
+  await doc.disk(at(mine + mine))
+  await expect(doc.page.locator('.md-table .cm-editor')).toHaveCount(0)
+  await doc.type('typed')
+  expect((await doc.text()).split('| open | write docs |')).toHaveLength(3)
+})
+
 test('an empty cell, and one that its row does not have yet', async ({ doc }) => {
   const short = '| a | b |\n|---|---|\n|  |\n'
   await doc.open(short)

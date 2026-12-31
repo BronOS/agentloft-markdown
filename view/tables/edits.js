@@ -362,83 +362,95 @@ export const endOf = ({ from, text, close, cells }) => {
   return close ? last.end + 1 : last.to
 }
 
-/**
- * The cell again in a table that another program wrote anew; null when it is not there any more. A row is known by its other cells, a
- * column by its header.
- * @param {Table} was @param {number} r @param {number} c @param {Table} now @returns {{ r: number, c: number } | null}
- */
-export function sameCell(was, r, c, now) {
-  const texts = (/** @type {Table} */ t) => t.rows.map((row) => Array.from({ length: t.width }, (_, i) => row.cells[i]?.text ?? ''))
-  const [old, all] = [texts(was), texts(now)]
-  const [heads, names] = [old[0] ?? [], all[0] ?? []]
-  /** Where each column is now, -1 without one. */
-  const to = heads.map((name, i) => {
-    if (names[i] === name || (heads.length === names.length && !names.includes(name))) return i
-    return name === '' ? -1 : names.indexOf(name)
-  })
-  const column = to[c] ?? -1
-  if (column < 0) return null
-  if (r === 0) return { r, c: column }
-  const mine = old[r] ?? []
-  // A row by the columns that both tables have.
-  const key = (/** @type {(string | undefined)[]} */ row) => JSON.stringify(row)
-  const then = (/** @type {string[]} */ row) => key(row.filter((_, x) => (to[x] ?? -1) >= 0))
-  const here = (/** @type {string[]} */ row) => key(to.filter((x) => x >= 0).map((x) => row[x]))
-  // As many rows as before have its words: it is the same one of them.
-  /** @param {string[][]} rows @param {(row: string[]) => string} by */
-  const like = (rows, by) => rows.flatMap((row, y) => (y > 0 && by(row) === then(mine) ? [y] : []))
-  const [twins, found] = [like(old, then), like(all, here)]
-  if (twins.length === found.length) return { r: found[twins.indexOf(r)] ?? r, c: column }
-  /** The rows that are other ones of before. @type {Map<string, number>} */
-  const others = new Map()
-  old.forEach((row, i) => {
-    if (i === 0 || i === r) return
-    const k = then(row)
-    others.set(k, (others.get(k) ?? 0) + 1)
-  })
-  let [best, at] = [0, -1]
-  all.forEach((row, i) => {
-    if (i === 0) return
-    const k = here(row)
-    const left = others.get(k) ?? 0
-    const exact = k === then(mine)
-    if (left > 0 && !exact) return void others.set(k, left - 1)
-    let score = exact ? 1000 : 0
-    let empty = true
-    to.forEach((x, y) => {
-      if (y === c || x < 0) return
-      if (row[x] !== '' || mine[y] !== '') empty = false
-      if (row[x] !== '' && row[x] === mine[y]) score++
-    })
-    // Nothing to know it by: then it is the one that is not another one's, when it stands where it did among as many.
-    if ((empty && row[column] === mine[c]) || (i === r && all.length === old.length && score === 0)) score += .5
-    if (score > best || (score === best && score > 0 && Math.abs(i - r) < Math.abs(at - r))) [best, at] = [score, i]
-  })
-  return at < 0 ? null : { r: at, c: column }
+/** The rows as keys to compare them by: only the columns that both tables have. @param {Table} was @param {Table} now @param {number[]} to */
+function keysOf(was, now, to) {
+  const columns = to.flatMap((x, i) => (x < 0 ? [] : [[i, x]]))
+  const keys = (/** @type {Table} */ t, /** @type {0 | 1} */ side) =>
+    t.rows.map((row, i) => (i === 0 ? '' : JSON.stringify(columns.map((both) => row.cells[/** @type {number} */ (both[side])]?.text ?? ''))))
+  return [keys(was, 0), keys(now, 1)]
 }
 
 /**
- * The open cell, or one that a picture is for, after another program wrote the table; null when it is gone. The place that it has by the
- * changes alone may be in another row, when its own is not there any more.
- * @param {Table} was @param {number} r @param {number} c @param {Table} now @param {{ r: number, c: number } | null} at that place
- * @param {boolean} touched something changed right there
+ * Which row the row `r` is after another program wrote the table; null when it is gone, and also when nobody can tell. Its place alone says
+ * nothing: a new row right above may begin with the same cells. So a row whose every cell is as before is that row, and of several that say
+ * the same all through it is the one whose neighbours are as before.
+ * @param {Table} was @param {number} r @param {Table} now @param {number[]} to where each column is now, -1 without one
+ * @returns {number | null}
+ */
+function rowAfter(was, r, now, to) {
+  if (r === 0) return 0
+  const [old = [], all = []] = keysOf(was, now, to)
+  const mine = old[r]
+  const more = all.length - old.length
+  // As many rows from the top as are the same, and from the bottom: only what lies between was changed.
+  const most = Math.min(old.length, all.length)
+  let [top, end] = [1, 0]
+  while (top < most && old[top] === all[top]) top++
+  while (end < most - 1 && old.at(-1 - end) === all.at(-1 - end)) end++
+  // When rows only came or only went, it may be at several places among rows that say the same. In there nobody can tell which is which.
+  const only = top + end >= most
+  const [first, last] = only ? [most - end, top + Math.max(0, -more)] : [top, old.length - end]
+  if (r < first || (only && more === 0)) return r
+  if (r >= last) return r + more
+  if (only) return null
+
+  const like = (/** @type {number} */ a, /** @type {number} */ b) => Number(old[a - 1] === all[b - 1]) + Number(old[a + 1] === all[b + 1])
+  const between = (/** @type {string[]} */ keys) => keys.flatMap((key, i) => (i >= top && i < keys.length - end ? [{ key, i }] : []))
+  const [before, after] = [between(old).filter(({ i }) => i !== r), between(all)]
+  const twins = after.filter(({ key }) => key === mine).map(({ i }) => ({ i, fits: like(r, i) }))
+  if (twins.length > 0) {
+    const others = before.filter(({ key }) => key === mine)
+    const best = Math.max(...twins.map(({ fits }) => fits))
+    const [one, two] = twins.filter(({ fits }) => fits === best)
+    const rival = Math.max(-1, ...others.map(({ i }) => like(i, one?.i ?? 0)))
+    return one && !two && best > rival ? one.i : null
+  }
+
+  // The rows that another one of before says are not it.
+  /** @type {Map<string, number>} */
+  const others = new Map()
+  for (const { key } of before) others.set(key, (others.get(key) ?? 0) + 1)
+  const text = (/** @type {Table} */ t, /** @type {number} */ n, /** @type {number} */ x) => t.rows[n]?.cells[x]?.text ?? ''
+  const words = to.flatMap((x, y) => (x >= 0 && text(was, r, y) !== '' ? [{ x, word: text(was, r, y) }] : []))
+  let [best, at, sure] = [-1, -1, false]
+  for (const { key, i } of after) {
+    const left = others.get(key) ?? 0
+    if (left > 0) {
+      others.set(key, left - 1)
+      continue
+    }
+    const same = words.filter(({ x, word }) => text(now, i, x) === word).length
+    const score = same * 3 + like(r, i)
+    if (score < best) continue
+    // Most of its words, or its neighbours, or its place among as many rows. Less may be a new row that begins like it.
+    sure = score > best && (same * 2 > words.length || like(r, i) === 2 || (i === r && more === 0 && same > 0))
+    ;[best, at] = [score, i]
+  }
+  return sure ? at : null
+}
+
+/**
+ * The open cell, or one that a picture is for, after another program wrote the table; null when it is not there any more, or when nobody can
+ * tell which it is. A row is known by all of its cells and by its neighbours, a column by its header.
+ * @param {Table} was @param {number} r @param {number} c @param {Table} now
+ * @param {{ r: number, c: number } | null} [at] the place that it has by the changes alone
+ * @param {boolean} [touched] something changed right there
  * @returns {{ r: number, c: number } | null}
  */
-export function cellAfter(was, r, c, now, at, touched) {
-  const texts = (/** @type {Table} */ t, /** @type {number} */ n, but = -1) =>
-    JSON.stringify(Array.from({ length: t.width }, (_, x) => (x === but ? '' : t.rows[n]?.cells[x]?.text ?? '')))
-  // One that its row does not have cannot be told from the one before it.
-  if (at !== null && was.rows[r]?.cells[c] === undefined) at = { r: at.r, c }
-  if (at !== null && was.width === now.width) {
-    const row = texts(now, at.r)
-    const like = (/** @type {Table} */ t) => t.rows.filter((_, n) => n > 0 && texts(t, n) === row).length
-    const others = like(was) - (texts(was, r) === row ? 1 : 0)
-    // A row that says what another one said is that one, unless there are more of them now.
-    const taken = at.r > 0 && r > 0 && others > 0 && like(now) <= others
-    if (!taken && at.c === c && (at.r === 0) === (r === 0) && texts(now, at.r, c) === texts(was, r, c)) return at
-    if (taken) at = null
-  }
-  return touched || at === null ? sameCell(was, r, c, now) : at
+export function cellAfter(was, r, c, now, at = null, touched = true) {
+  const names = (/** @type {Table} */ t) => Array.from({ length: t.width }, (_, x) => t.rows[0]?.cells[x]?.text ?? '')
+  const [heads, all] = [names(was), names(now)]
+  const to = heads.map((name, i) => {
+    if (all[i] === name || (heads.length === all.length && !all.includes(name))) return i
+    return name === '' ? -1 : all.indexOf(name)
+  })
+  let column = to[c] ?? -1
+  // A header that is empty, or that several have, does not say which column it is; one that its row lacks has no place of its own.
+  const named = heads[c] !== '' && all.indexOf(heads[c] ?? '') === all.lastIndexOf(heads[c] ?? '')
+  if (at !== null && !touched && !named && was.rows[r]?.cells[c] !== undefined) column = at.c
+  if (column < 0) return null
+  const row = rowAfter(was, r, now, to)
+  return row === null ? null : { r: row, c: column }
 }
 
 // ── Rows ──

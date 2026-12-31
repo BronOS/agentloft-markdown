@@ -5,8 +5,8 @@ import { test } from 'node:test'
 import * as sdk from '/sdk/1/editor.js'
 import { stateOf } from '../testkit/node.mjs'
 import {
-  addColumn, addRow, alignColumn, around, deleteColumn, deleteRow, endOf, fromSource, lineUp, mended, moveColumn, moveRow, readLines,
-  sameCell, setCell, tableAt, tableFromCells, tableFromHeader, toSource, widthOf,
+  addColumn, addRow, alignColumn, around, cellAfter, deleteColumn, deleteRow, endOf, fromSource, lineUp, mended, moveColumn, moveRow, readLines,
+  setCell, tableAt, tableFromCells, tableFromHeader, toSource, widthOf,
 } from '../view/tables/edits.js'
 
 const { syntaxTree } = sdk.language
@@ -455,10 +455,90 @@ test('a cell is found again in a table that another program wrote anew', async (
     [was.replace('Name', 'Title'), 0, 0, [0, 0]],
     // Its row is gone: no other one is taken for it.
     [was.replace('| Alpha | 1 | a |\n', ''), 1, 1, null],
+    // A new row above that begins like it, up to the cell; its row changed places with one that does; and one that is like it all through.
+    [was.replace('| Alpha', '| Alpha | 1 | z |\n| Alpha'), 1, 1, [2, 1]],
+    [was.replace('| Alpha | 1 | a |\n| Beta | 2 | b |', '| Beta | 2 | b |\n| Alpha | 1 | a |'), 1, 0, [2, 0]],
+    [was.replace('| Alpha', '| Alpha | 1 | a |\n| Alpha'), 1, 1, null],
   ]
   const old = (await read(was)).table
   for (const [text, r, c, want] of table) {
-    const at = sameCell(old, r, c, (await read(text)).table)
+    const at = cellAfter(old, r, c, (await read(text)).table)
     assert.deepEqual(at && [at.r, at.c], want, `${r},${c} in\n${text}`)
+  }
+})
+
+/** One change of the rows, which are known by their numbers here. @param {{ id: number, cells: string[] }[]} rows */
+const changed = (rows, kind, a, b, fresh) => {
+  if (kind === 'in') return rows.toSpliced(a, 0, { id: -1, cells: fresh })
+  if (kind === 'out') return rows.toSpliced(a, 1)
+  if (kind === 'cell') return rows.with(a, { id: rows[a].id, cells: rows[a].cells.with(b, fresh[b]) })
+  return rows.with(a, rows[b]).with(b, rows[a])
+}
+const said = (rows) => JSON.stringify(rows.map((row) => row.cells))
+const written = (rows) => ['| a | b | c |', '|---|---|---|', ...rows.map((row) => `| ${row.cells.join(' | ')} |`)].join('\n')
+
+test('a row is found again where it really is, however many begin like it; where nobody can tell it is not taken for another', async () => {
+  const seen = { found: 0, gone: 0, open: 0 }
+  for (let seed = 1; seed <= 3000; seed++) {
+    const luck = chance(seed * 32_452_843)
+    const any = () => [luck.one(['x', 'x', 'y', '']), luck.one(['1', '1', '2']), luck.one(['p', 'q', ''])]
+    const rows = Array.from({ length: 1 + luck.next(6) }, (_, id) => ({ id, cells: any() }))
+    const [n, c, fresh] = [rows.length, luck.next(3), any()]
+    const r = luck.next(n)
+    const kind = luck.one(['in', 'in', 'out', 'swap'])
+    const [a, b] = [luck.next(kind === 'in' ? n + 1 : n), luck.next(n)]
+    const now = changed(rows, kind, a, b, fresh)
+    const text = `${written(rows)}\n=>\n${written(now)}`
+    const [old, table] = [(await read(written(rows))).table, (await read(written(now))).table]
+    const at = cellAfter(old, r + 1, c, table)
+    // All that one such change may have made of the row, when it gives this very text.
+    const may = new Set()
+    if (said(rows) === said(now)) may.add(r)
+    else {
+      for (let i = 0; i <= n; i++) {
+        for (let j = 0; j < (kind === 'swap' ? n : 1); j++) {
+          if (kind !== 'in' && i === n) continue
+          const one = changed(rows, kind, i, j, now[i]?.cells)
+          if (said(one) === said(now)) may.add(one.findIndex((row) => row.id === r))
+        }
+      }
+    }
+    const [want] = may
+    const words = `${seed}: ${kind}, row ${r + 1}, may be ${[...may].map((i) => i + 1)}, is ${at?.r}\n${text}`
+    if (may.size === 1 && want >= 0) {
+      const twins = kind === 'swap' && rows.filter((row) => said([row]) === said([rows[r]])).length > 1
+      // Of rows that say the same any may have come to a place: then it is one of them, or none.
+      if (!twins) assert.deepEqual(at, { r: want + 1, c }, words)
+      else if (at !== null) assert.equal(said([now[at.r - 1]]), said([rows[r]]), words)
+      seen.found++
+    } else {
+      assert.equal(at, null, words)
+      seen[may.size === 1 ? 'gone' : 'open']++
+    }
+  }
+  assert.ok(Math.min(...Object.values(seen)) > 50, JSON.stringify(seen))
+})
+
+test('after many changes at once a row that is as it was is never taken for one that says something else', async () => {
+  for (let seed = 1; seed <= 3000; seed++) {
+    const luck = chance(seed * 49_979_687)
+    const any = () => [luck.one(['x', 'x', 'y', '']), luck.one(['1', '1', '2']), luck.one(['p', 'q', 'r', 's'])]
+    const rows = Array.from({ length: 1 + luck.next(7) }, (_, id) => ({ id, cells: any() }))
+    const r = luck.next(rows.length)
+    // Of two that said the same, one of them left looks as if the other had been changed.
+    if (rows.some((row) => row.id !== r && said([row]) === said([rows[r]]))) continue
+    let now = rows
+    for (let i = 2 + luck.next(4); i > 0 && now.length > 0; i--) {
+      const kind = luck.one(['in', 'out', 'swap', 'cell'])
+      const a = luck.next(kind === 'in' ? now.length + 1 : now.length)
+      const next = changed(now, kind, a, luck.next(kind === 'cell' ? 3 : now.length), any())
+      // The row itself stays, as it was.
+      if (next.some((row) => row.id === r && said([row]) === said([rows[r]]))) now = next
+    }
+    const at = cellAfter((await read(written(rows))).table, r + 1, 0, (await read(written(now))).table)
+    const same = now.flatMap((row, i) => (said([row]) === said([rows[r]]) ? [i + 1] : []))
+    const text = `${seed}: row ${r + 1} is ${at?.r}\n${written(rows)}\n=>\n${written(now)}`
+    if (at !== null) assert.ok(same.includes(at.r), text)
+    else assert.ok(same.length > 1, text)
   }
 })

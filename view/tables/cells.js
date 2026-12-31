@@ -215,7 +215,7 @@ class Cells {
     Object.assign(on, { r, c, missing: cell === undefined })
     if (cell === undefined) on.from = on.to = endOf(row)
     // Spaces that somebody typed at its end are not the text's to who reads the table.
-    else if (!touched) Object.assign(on, { from, to })
+    else if (!touched && here?.r === r && here.c === c && place.table.from === here.found.from) Object.assign(on, { from, to })
     else {
       const { head } = state.selection.main
       Object.assign(on, { from: cell.from, to: head > cell.to && head <= cell.end ? head : cell.to })
