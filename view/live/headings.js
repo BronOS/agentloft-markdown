@@ -3,6 +3,7 @@
 
 import * as sdk from '/sdk/1/editor.js'
 import { propertiesEnd } from './lines.js'
+import { notes, numbersIn, shownNote } from '../notes.js'
 
 const { Annotation, ChangeSet, EditorSelection, EditorState, StateEffect, StateField, Transaction } = sdk.state
 const { Decoration, Direction, EditorView, WidgetType, keymap } = sdk.view
@@ -114,24 +115,24 @@ function partAt(state, at, was) {
 const setFold = StateEffect.define({ map: ({ at, on }, changes) => ({ at: changes.mapPos(at, 1), on }) })
 
 /** In the order of the text, and of two that end together the outer one first: that is the one that is seen. */
-/** @typedef {{ parts: readonly Part[], drawn: import('/sdk/1/editor.js').view.DecorationSet }} Folds */
+/** @typedef {{ parts: readonly Part[] }} Folds */
 
-/** @param {readonly Part[]} parts @returns {Folds} */
-const folds = (parts) => ({
-  parts, drawn: Decoration.set(parts.map(({ at, from, to }) => Decoration.replace({ widget: new More(at) }).range(from, to)), true),
-})
+/** The `…` in place of each folded part, with the numbers of the notes in it. @param {State} state */
+const drawFolds = (state) => Decoration.set(state.field(folded).parts.map(({ at, from, to }) =>
+  Decoration.replace({ widget: new More(at, numbersIn(state, from, to)) }).range(from, to)), true)
 
 /**
  * What is folded. It is kept while the text is shown as Source, where nothing of it is drawn.
  * @type {import('/sdk/1/editor.js').state.StateField<Folds>}
  */
 export const folded = StateField.define({
-  create: () => folds([]),
+  create: () => /** @type {Folds} */ ({ parts: [] }),
   update(was, tr) {
     const asked = tr.effects.filter((e) => e.is(setFold))
     if (was.parts.length === 0 && asked.length === 0) return was
     const read = syntaxTree(tr.startState) !== syntaxTree(tr.state)
-    if (!tr.docChanged && !tr.selection && !read && asked.length === 0) return was
+    const note = shownNote(tr)
+    if (!tr.docChanged && !tr.selection && !read && asked.length === 0 && note === null) return was
     let parts = [...was.parts]
     if (tr.docChanged) {
       // What the person changes in a folded part, or at its very end, they want to see. What another program writes there stays folded.
@@ -154,14 +155,15 @@ export const folded = StateField.define({
       const names = was.parts.map(({ at, from }) => tr.startState.sliceDoc(at, from))
       parts = parts.filter(({ at, from }) => names.includes(tr.state.sliceDoc(at, from)))
     }
-    // Who goes into a part sees it: with the find bar, with the outline, to a line.
+    // Who goes into a part sees it: with the find bar, with the outline, to a line, to a note.
     const ends = tr.state.selection.ranges.flatMap((r) => [r.anchor, r.head])
+    if (note !== null) ends.push(note.from)
     parts = parts.filter(({ from, to }) => !ends.some((pos) => pos > from && pos < to)).toSorted((a, b) => a.from - b.from)
     const same = !tr.docChanged && parts.length === was.parts.length && parts.every((p, i) => {
       const old = was.parts[i]
       return old !== undefined && p.at === old.at && p.from === old.from && p.to === old.to
     })
-    return same ? was : folds(parts)
+    return same ? was : { parts }
   },
 })
 
@@ -248,22 +250,32 @@ class Fold extends WidgetType {
 
 /** In place of a folded part. */
 class More extends WidgetType {
-  /** @param {number} at */
-  constructor(at) {
+  /** @param {number} at @param {readonly number[]} notes the numbers of those that are in it */
+  constructor(at, notes) {
     super()
     this.at = at
+    this.notes = notes
   }
 
   /** @param {More} other @override */
   eq(other) {
-    return this.at === other.at
+    return this.at === other.at && this.notes.join() === other.notes.join()
   }
 
   /** @param {View} view @override */
   toDOM(view) {
-    const out = button('md-more', 'Show this part', () => fold(view, this.at, false))
-    out.title = 'Show this part'
+    const { length } = this.notes
+    const words = `Show this part${length === 0 ? '' : `, with ${length === 1 ? 'note' : 'notes'} ${this.notes.join(', ')}`}`
+    const out = button('md-more', words, () => fold(view, this.at, false))
+    out.title = words
     out.textContent = '…'
+    for (const n of this.notes) {
+      const number = document.createElement('span')
+      // As those beside the lines, which the SDK's editor draws.
+      number.className = 'al-num md-num'
+      number.textContent = String(n)
+      out.append(number)
+    }
     out.tabIndex = -1
     return out
   }
@@ -388,7 +400,7 @@ export const foldKeys = [
 
 /** Folding where the text is drawn. The keys are CodeMirror's own for it. */
 export const folding = [
-  EditorView.decorations.compute([folded], (state) => state.field(folded).drawn),
+  EditorView.decorations.compute([folded, notes], drawFolds),
   atWords,
   spared,
   wholeLine,

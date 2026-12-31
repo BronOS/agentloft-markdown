@@ -34,7 +34,11 @@ html, body { height: 100%; }
   color: var(--al-fg);
   background: var(--al-bg);
   > .cm-scroller { font: 15px/1.65 var(--al-font-ui); }
-  > .cm-scroller > .cm-gutters { background: var(--al-bg); }
+  /* The numbers of the notes lie over the room before the words: the text stands where it does without them. */
+  > .cm-scroller > .cm-gutters { width: 0; min-width: 0; margin-inline-start: auto; background: none; pointer-events: none; }
+  > .cm-scroller > .cm-gutters + .cm-content { margin-inline-start: 0; }
+  > .cm-scroller > .cm-gutters .al-num { pointer-events: auto; }
+  > .cm-scroller > .cm-gutters .cm-gutterElement > span { flex-wrap: wrap; align-content: safe center; box-sizing: border-box; width: 60px; }
   /* As narrow as the page, whatever is in it: a large picture is made smaller, and does not make the page wider. */
   > .cm-scroller > .cm-content { min-width: 0; max-width: 798px; margin: 0 auto; padding: 56px 0 40vh; caret-color: var(--al-fg); }
   > .cm-scroller > .cm-content > .cm-line { padding: 0;
@@ -150,6 +154,7 @@ html, body { height: 100%; }
   .md-more { height: auto; margin: 0; padding: 0 6px; border: 0; background: none; color: var(--al-fg-subtle); font: inherit;
     line-height: 1; }
   .md-more:hover { color: var(--al-fg); }
+  .md-num { margin-inline-start: 4px; vertical-align: middle; }
 
   /* Marks at the start of a line end where its words begin, seen or not: they take no room, so the words never move. */
   .md-hang {
@@ -239,6 +244,7 @@ html, body { height: 100%; }
   .md-on { cursor: text; }
   .md-on:focus-within { box-shadow: inset 0 0 0 2px var(--al-focus); border-radius: 3px; }
   > .md-marks { position: absolute; inset-inline: 0; top: calc(var(--box-over, 0px) + 9px); }
+  .md-scroll.al-note { box-shadow: 0 2px 0 var(--al-accent); }
   &.md-hit .md-scroll { outline: 2px solid var(--al-focus); outline-offset: 1px; }
   /* The handles and the `+` (`tables/handles.js`). While one does not see them the text under them has the mouse. */
   .md-hands button { position: absolute; z-index: 2; padding: 0; opacity: 0; pointer-events: none; color: var(--al-fg-subtle); }
@@ -265,7 +271,7 @@ html, body { height: 100%; }
   .cm-content { min-width: 0; caret-color: var(--al-fg); }
   .cm-line { padding: 0; }
 }
-#text > .cm-editor[data-mode='live'] .md-table :is(th, td) { cursor: text; }
+#text > .cm-editor > .cm-scroller > .cm-content > .md-table :is(th, td) { cursor: text; }
 /* Wherever the hand is while it drags a row or a column. */
 :root.md-dragging, :root.md-dragging #text * { cursor: grabbing; }
 /* What is selected in a cell is drawn there. */

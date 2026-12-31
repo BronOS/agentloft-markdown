@@ -10,13 +10,15 @@ import * as sdk from '/sdk/1/editor.js'
 import { followAt, mac } from '../follow.js'
 import { foldKeys } from '../live/headings.js'
 import { refs } from '../live/refs.js'
+import { marked, noteMarks } from '../notes.js'
 import { heard } from '../there.js'
 import { drawAgain, drawCell, tdOf } from './drawn.js'
 import { addRow, around, endOf, fromSource, mended, sameCell } from './edits.js'
 import { canType, chosen, foundAt, fromCell, heldIn, kept, placeAt, tableOf, tables } from './found.js'
 import { handlesOf, onHandle } from './handles.js'
+import { byHand, picked } from './picked.js'
 
-const { Annotation, ChangeSet, EditorSelection, EditorState, Prec, Transaction } = sdk.state
+const { Annotation, ChangeSet, EditorSelection, EditorState, Prec, StateEffect, Transaction } = sdk.state
 const { Decoration, Direction, EditorView, MatchDecorator, ViewPlugin, WidgetType, keymap } = sdk.view
 const { cursorDocEnd, cursorDocStart, cursorPageDown, cursorPageUp, isolateHistory, redo, selectAll, standardKeymap, undo, undoSelection,
   redoSelection } = sdk.commands
@@ -102,6 +104,16 @@ const looks = ViewPlugin.define((view) => ({
   decorations: (p) => p.marks,
   provide: (p) => EditorView.atomicRanges.of((view) => view.plugin(p)?.marks ?? Decoration.none),
 })
+
+/** The person's notes on what is in the cell are others now. */
+const noted = StateEffect.define()
+/** They are marked in it as in the text. Where they are the document knows. @param {Cells} all */
+const notesHere = (all) => ViewPlugin.define((ed) => ({
+  marks: all.notesOf(ed),
+  update() {
+    this.marks = all.notesOf(ed)
+  },
+}), { decorations: (p) => p.marks })
 
 /** @param {string} mark @returns {(view: View) => boolean} */
 const wrap = (mark) => (ed) => {
@@ -242,11 +254,25 @@ class Cells {
       }
     } else if (on === null && (other || state.field(tables) !== u.startState.field(tables, false))) this.settle()
     const was = u.startState
+    const notes = marked(was, state)
+    // What one types here comes into the cell a moment later, and the notes with it.
+    if (notes && !own) this.now?.ed.dispatch({ effects: noted.of(null) })
+    // Who selects with the mouse sees it already.
+    const hand = u.transactions.some((tr) => tr.annotation(byHand))
     const query = getSearchQuery(state) !== getSearchQuery(was) || searchPanelOpen(state) !== searchPanelOpen(was)
-      || (searchPanelOpen(state) && (u.docChanged || u.selectionSet))
+      || (searchPanelOpen(state) && (u.docChanged || (u.selectionSet && !hand)))
     const links = state.field(refs, false) !== was.field(refs, false) || syntaxTree(state) !== syntaxTree(was)
       || u.transactions.some((tr) => tr.effects.some((e) => e.is(heard)))
-    if (query || links) drawAgain(this.view)
+    if (query || links || notes) drawAgain(this.view)
+    this.view.plugin(picked)?.stay()
+  }
+
+  /** The marks of the notes in the open cell, by the places in it. @param {View} ed */
+  notesOf(ed) {
+    const on = this.now
+    if (on?.ed !== ed) return Decoration.none
+    const marks = noteMarks(this.view.state, on.from, Math.min(on.to, on.from + ed.state.doc.length))
+    return Decoration.set(marks.map((m) => Decoration.mark({ class: m.name }).range(m.from - on.from, m.to - on.from)), true)
   }
 
   /** The text has the keys, and its selection is in a cell: the keys are the cell's. */
@@ -378,6 +404,7 @@ class Cells {
       this.now = { ed, td, r, c, from: place.from, to, missing: cell === undefined, gone: false }
       td.replaceChildren(ed.dom)
       td.classList.add('md-on')
+      ed.dispatch({ effects: noted.of(null) })
       ed.focus()
       // Of a cell that is gone the element may be this one's now.
       if (was?.td === td) was.ed.destroy()
@@ -416,6 +443,7 @@ class Cells {
         extensions: [
           fits,
           looks,
+          notesHere(this),
           EditorView.lineWrapping,
           onlyChosen,
           ofMenu(this.view),
@@ -821,6 +849,7 @@ export const drawnTables = () => [
   kept,
   inSpace,
   toCell,
+  picked,
   EditorView.updateListener.of((u) => u.view.plugin(cells)?.after(u)),
   EditorView.domEventObservers({
     // Not at once: the press that brought the keys says a moment later where the caret goes.

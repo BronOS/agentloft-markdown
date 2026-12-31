@@ -24,6 +24,8 @@ in `docs/plans/`. It needs agentloft 0.12.0.
   many more (`seed <= 200000`, half a minute).
 - `view/links.js`: what an address means, `follow.js`: a click or a key opens it, `there.js`: which files on the screen are there,
   `pictures.js`: pictures, loaded and given back.
+- `view/notes.js`: where the person's notes for an agent are (the SDK's editor has them, and marks them in the text). The cells of a table
+  and a folded part show them themselves. `view/tables/picked.js`: what the mouse selects in a table that nobody types in, for a note on it.
 - `view/outline.js`: the outline, a menu of the headings. `menu.js` has the keys of a menu, and the small one beside a word.
 - `backend/main.ts`: nothing to do; a plugin must have one.
 - `test/*.test.mjs`: plain functions, in Node (`testkit/node.mjs` lets a module of `view/` that imports the SDK's editor run there, and
@@ -40,7 +42,7 @@ daemon built.
 - `node scripts/test.mjs`: plain functions, lint, types.
 - `node scripts/test.mjs page [file] [chromium|webkit] [-g "words"]`: both engines at once when none is named.
 - `node scripts/test.mjs bytes [chromium|webkit]`: about a minute for both. After any change of what is drawn.
-- `node scripts/test.mjs e2e [file] [chromium|webkit] [-g "words"]`: only for what core alone can answer (saving, keys, links, pictures).
+- `node scripts/test.mjs e2e [file] [chromium|webkit] [-g "words"]`: only for what core alone can answer (saving, keys, links, pictures, notes).
 
 ## Rules
 
@@ -55,7 +57,8 @@ daemon built.
   the page while the table changes around it, or Safari loses the caret. Whatever is typed, the table keeps its shape and its other cells
   (`test/page/cells.mjs`, a random test among them).
 - Whatever the person changes beside a table, the table stays as it is: `kept` in `view/tables/found.js` looks at what the change leaves,
-  and no list of keys does (`test/page/rules.mjs`). A deletion spares the lines between them, and anything else gets an empty line there. What is selected in a drawn table is one cell's or all of the table, so that one sees it (`heldIn`).
+  and no list of keys does (`test/page/rules.mjs`). A deletion spares the lines between them, and anything else gets an empty line there.
+  What is selected in a drawn table is one cell's or all of the table, so that one sees it (`heldIn`).
   An arrow never changes the file: a line beside a table at the file's edge is made by ⌘Enter or a click there.
 - A key costs no more in a file of 10,000 lines than in a short one (`test/page/budget.mjs`): what runs with each key looks at the screen,
   not at the whole tree.
@@ -67,6 +70,8 @@ daemon built.
 - `view.file.openLink` is called right in the handler of the person's act, once an act. A link's title is its real address.
 - Reading changes nothing but a box that the person ticks: one named exception (`ticked`) in the guard of `modes.js`. A read-only file never
   changes.
+- What a note says never comes to this page, only where it is. A row or a column that changes places with its neighbour takes its note along;
+  on a longer way its text is written anew, and to agentloft the noted words are gone until an undo (`test/page/notes.mjs`).
 - Plain JavaScript, its types checked from JSDoc. No build step, no dependency, no code of others, and no extensions by other plugins.
 - `/sdk/1/editor.js` is imported as a namespace, never by a name: a name that an older agentloft lacks stops the page before it can say
   so.

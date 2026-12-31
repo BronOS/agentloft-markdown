@@ -6,6 +6,7 @@ import * as sdk from '/sdk/1/editor.js'
 import { drawnText, ticked, ticks } from './live/draw.js'
 import { folded } from './live/headings.js'
 import { refs } from './live/refs.js'
+import { notes } from './notes.js'
 import { pictures } from './pictures.js'
 import { cells, spotOf } from './tables/cells.js'
 import { known, theFile } from './there.js'
@@ -58,7 +59,7 @@ const locked = ViewPlugin.define((view) => {
 
 /** The modes as an extension of the editor. @param {Mode} mode the first one @param {import('/sdk/1/view.js').OpenFile} file */
 export const modes = (mode, file) => [
-  EditorView.lineWrapping, theFile.of(file), locked, folded, refs, known, pictures, ticks.of(!file.readOnly), box.of(only(mode)),
+  EditorView.lineWrapping, theFile.of(file), locked, notes, folded, refs, known, pictures, ticks.of(!file.readOnly), box.of(only(mode)),
 ]
 
 /**

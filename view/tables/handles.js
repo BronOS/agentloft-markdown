@@ -4,6 +4,7 @@
 
 import { view as page } from '/sdk/1/view.js'
 import { icon, pop, unpop } from '../menu.js'
+import { noteMarks } from '../notes.js'
 import { cells } from './cells.js'
 import {
   addColumn, addRow, alignColumn, deleteColumn, deleteRow, deleteTable, fromSource, lineUp, moveColumn, moveRow,
@@ -250,11 +251,19 @@ export class Handles {
 
   /** A row or a column goes to another place. @param {Kind} kind @param {number} from @param {number} to */
   move(kind, from, to) {
-    // One step is what the editor knows as a move of lines: each keeps its own end in a file that mixes them.
-    if (kind === 'column') this.act((_, t) => moveColumn(t, from, to), (_, { r }) => ({ r, c: to }), 'move.table', { kind, same: true })
-    else {
-      const event = Math.abs(from - to) === 1 ? 'move.line' : 'move.table'
-      this.act((s, t) => moveRow(s, t, from, to), (_, { c }) => ({ r: to, c }), event, { kind, same: true })
+    const step = Math.abs(from - to) === 1
+    // Of two that change places one is written anew, and a note on it would lose its words: the one that has none.
+    const pair = (/** @type {View['state']} */ state, /** @type {Table} */ { rows }) => {
+      const has = (/** @type {number} */ n) => (kind === 'row' ? rows[n]?.cells ?? [] : rows.flatMap((row) => row.cells[n] ?? []))
+        .some((c) => noteMarks(state, c.from, c.to).length > 0)
+      return step && has(from) && !has(to) ? /** @type {const} */ ([to, from]) : /** @type {const} */ ([from, to])
+    }
+    if (kind === 'column') {
+      this.act((s, t) => moveColumn(t, ...pair(s, t)), (_, { r }) => ({ r, c: to }), 'move.table', { kind, same: true })
+    } else {
+      // One step is what the editor knows as a move of lines: each keeps its own end in a file that mixes them.
+      const event = step ? 'move.line' : 'move.table'
+      this.act((s, t) => moveRow(s, t, ...pair(s, t)), (_, { c }) => ({ r: to, c }), event, { kind, same: true })
     }
   }
 

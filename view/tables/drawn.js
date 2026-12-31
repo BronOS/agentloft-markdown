@@ -7,10 +7,11 @@ import { beside, followAt } from '../follow.js'
 import { addressOf } from '../live/refs.js'
 import { meaningOf, says } from '../links.js'
 import { Picture } from '../pictures.js'
+import { noteMarks } from '../notes.js'
 import { isGone } from '../there.js'
 import { cells } from './cells.js'
 import { fromSource } from './edits.js'
-import { foundAt, tableOf, tables } from './found.js'
+import { foundAt, placeAt, tableOf, tables } from './found.js'
 import { Handles, handlesOf } from './handles.js'
 
 const { WidgetType } = sdk.view
@@ -23,6 +24,7 @@ const { syntaxTree } = sdk.language
 /** @typedef {import('./edits.js').Table} Table */
 /** @typedef {import('./edits.js').Cell} Cell */
 /** @typedef {import('./found.js').Frame} Frame */
+/** @typedef {import('./found.js').Found} Found */
 /** @typedef {HTMLTableCellElement} Td */
 /** A part of a cell's text that is marked, by its places in the document. @typedef {{ from: number, to: number, name: string }} Mark */
 
@@ -37,13 +39,19 @@ const make = (tag, name = '') => {
 
 /** Where in its cell's text a link or a picture begins. @type {WeakMap<Element, number>} */
 const begins = new WeakMap()
+/**
+ * Which part of its cell's text a piece of the page's text shows. `whole`: one sign that stands for several, `|` for `\|`.
+ * @typedef {{ from: number, to: number, whole: boolean }} Part
+ */
+/** @type {WeakMap<object, Part>} */
+export const parts = new WeakMap()
 /** What a cell shows, to know whether it is to be drawn again. @type {WeakMap<Td, string>} */
 const shows = new WeakMap()
 /** The pictures in a cell, which give their bytes back. @type {WeakMap<Td, (() => void)[]>} */
 const ends = new WeakMap()
 
 /** What is found in a cell with the find bar, and the hit that one is at. @param {State} state @param {Cell} cell @returns {Mark[]} */
-function marksIn(state, { from, to }) {
+function hitsIn(state, { from, to }) {
   if (!searchPanelOpen(state)) return []
   const query = getSearchQuery(state)
   const { main } = state.selection
@@ -64,8 +72,11 @@ function marksIn(state, { from, to }) {
   if (!at && main.from < to && main.to > from) {
     out.push({ from: Math.max(from, main.from), to: Math.min(to, main.to), name: 'cm-searchMatch cm-searchMatch-selected' })
   }
-  return out.toSorted((a, b) => a.from - b.from)
+  return out
 }
+
+/** All that is marked in a cell: what is found, and what the person's notes are on. @param {State} state @param {Cell} cell */
+const marksIn = (state, cell) => [...hitsIn(state, cell), ...noteMarks(state, cell.from, cell.to)]
 
 /** How a piece inside a line looks. @type {Record<string, string>} */
 const LOOKS = { StrongEmphasis: 'md-bold', Emphasis: 'md-italic', Strikethrough: 'md-struck' }
@@ -90,7 +101,7 @@ class Draw {
     /** @type {Node | null} */
     let node = from < to ? syntaxTree(this.state).resolveInner(from, 1) : null
     while (node !== null && node.name !== 'TableCell') node = node.parent
-    if (node === null) out.append(fromSource(text))
+    if (node === null) this.plain(text, out)
     else this.inside(node, from, to, out)
     // At its end a line break makes no line to see.
     if (out.lastChild instanceof HTMLBRElement) out.append(make('br'))
@@ -99,23 +110,40 @@ class Draw {
 
   /**
    * Characters as they are, with what is marked in them.
-   * @param {number} from @param {number} to @param {ParentNode} out @param {string} [as]
+   * @param {number} from @param {number} to @param {ParentNode} out @param {string} [as] one sign that stands for all of them
    */
   text(from, to, out, as) {
-    for (let at = from; at < to;) {
-      const mark = this.marks.find((m) => m.to > at && m.from < to)
-      const end = mark === undefined ? to : mark.from > at ? mark.from : Math.min(mark.to, to)
-      const words = as ?? this.state.sliceDoc(at, end)
-      if (mark === undefined || mark.from > at) out.append(words)
+    const here = this.marks.filter((m) => m.to > from && m.from < to)
+    const cuts = as !== undefined ? [] : here.flatMap((m) => [m.from, m.to]).filter((x) => x > from && x < to).toSorted((a, b) => a - b)
+    let at = from
+    for (const end of [...cuts, to]) {
+      if (end === at) continue
+      const words = document.createTextNode(as ?? this.state.sliceDoc(at, end))
+      parts.set(words, { from: at - this.cell.from, to: end - this.cell.from, whole: as !== undefined })
+      // Two notes may be on the same words, and a hit in them.
+      const names = here.filter((m) => m.to > at && m.from < end).flatMap((m) => m.name.split(' '))
+      if (names.length === 0) out.append(words)
       else {
-        const span = make('span', mark.name)
+        const span = make('span', [...new Set(names)].join(' '))
         span.append(words)
         out.append(span)
       }
-      // A single character that stands for several.
-      if (as !== undefined) return
       at = end
     }
+  }
+
+  /** A text that the parser has not come to yet, or that is no cell to it. @param {string} text @param {ParentNode} out */
+  plain(text, out) {
+    const { from, to } = this.cell
+    let at = from
+    for (const { 0: all, index } of text.matchAll(/\\[^]|<br[ \t]*\/?>/gi)) {
+      const says = fromSource(all)
+      if (says === all) continue
+      this.text(at, from + index, out)
+      at = from + index + all.length
+      this.text(from + index, at, out, says)
+    }
+    this.text(at, to, out)
   }
 
   /** The pieces of a node and the text between them. @param {Node} node @param {number} from @param {number} to @param {ParentNode} out */
@@ -241,7 +269,7 @@ export function drawCell(view, td, cell = EMPTY, fixed, again = true) {
 // ── A table ──
 
 /** What is on the page of a table. */
-/** @typedef {{ widget: Drawn, grid: Td[][], head: HTMLElement, body: HTMLElement }} Shown */
+/** @typedef {{ view: View, widget: Drawn, grid: Td[][], head: HTMLElement, body: HTMLElement }} Shown */
 /** @type {WeakMap<HTMLElement, Shown>} */
 const shown = new WeakMap()
 
@@ -256,7 +284,25 @@ export function tdOf(view, from, r, c) {
   return null
 }
 
-/** Draws again what is another thing now though its text is not: a link to a file that is there, what is found. @param {View} view */
+/** The cells of a table that is on the page, by rows. @param {Element} dom */
+export const gridOf = (dom) => shown.get(/** @type {HTMLElement} */ (dom))?.grid ?? []
+
+/**
+ * A note on what no cell shows, the line of dashes, is seen on all of the table.
+ * @param {State} state @param {Element} dom @param {Found} found
+ */
+function noteAll(state, dom, found) {
+  const { rows } = tableOf(state, found)
+  const all = noteMarks(state, found.from, found.to)
+    .find((n) => !rows.some((row) => row.cells.some((c) => c.from < c.to && n.from < c.to && n.to > c.from)))
+  const scroll = /** @type {HTMLElement} */ (dom.querySelector('.md-scroll'))
+  scroll.className = all === undefined ? 'md-scroll' : `md-scroll ${all.name}`
+}
+
+/**
+ * Draws again what is another thing now though its text is not: a link to a file that is there, what is found, a note.
+ * @param {View} view
+ */
 export function drawAgain(view) {
   const on = view.plugin(cells)?.now
   for (const dom of view.contentDOM.querySelectorAll(':scope > .md-table')) {
@@ -268,6 +314,7 @@ export function drawAgain(view) {
     const all = searchPanelOpen(view.state) && !main.empty && main.from >= found.from && main.to <= found.to
       && !rows.some((row) => row.cells.some((c) => main.from < c.to && main.to > c.from))
     dom.classList.toggle('md-hit', all)
+    noteAll(view.state, dom, found)
     is.grid.forEach((row, r) => row.forEach((td, c) => {
       if (td !== on?.td) drawCell(view, td, rows[r]?.cells[c], is.widget.fixed, false)
     }))
@@ -329,7 +376,7 @@ export class Drawn extends WidgetType {
     const marks = make('div', 'md-marks')
     marks.setAttribute('aria-hidden', 'true')
     dom.prepend(marks)
-    shown.set(dom, { widget: this, grid: [], head, body })
+    shown.set(dom, { view, widget: this, grid: [], head, body })
     this.listen(view, dom)
     this.fill(view, dom)
     if (!this.fixed) new Handles(view, dom, around, () => shown.get(dom)?.grid ?? [])
@@ -346,6 +393,22 @@ export class Drawn extends WidgetType {
     this.fill(view, dom)
     handlesOf(dom)?.changed()
     return true
+  }
+
+  /**
+   * Where a place of the text is in the table: its cell. Else it is the table's edge to the editor, and agentloft's button to add a note
+   * stands there, far from the words.
+   * @param {HTMLElement} dom @param {number} pos in the table @override
+   */
+  coordsAt(dom, pos) {
+    const is = shown.get(dom)
+    if (is === undefined) return null
+    const from = is.view.posAtDOM(dom)
+    const at = placeAt(is.view.state, from + pos)
+    const td = at?.found.from === from ? is.grid[at.r]?.[at.c] : undefined
+    if (td === undefined) return null
+    const { left, top, bottom } = td.getBoundingClientRect()
+    return { left, right: left, top, bottom }
   }
 
   /** @param {HTMLElement} dom @override */
@@ -439,6 +502,7 @@ export class Drawn extends WidgetType {
     for (const td of is.grid.flat()) if (!now.has(td)) forget(td)
     grid.forEach((tds) => tds.forEach((td, c) => { td.style.textAlign = this.align[c] ?? '' }))
     shown.set(dom, { ...is, widget: this, grid })
+    noteAll(state, dom, found)
     if (on !== null && !dom.contains(on.td)) view.plugin(cells)?.moveTo(/** @type {Td} */ (grid[on.r]?.[on.c]))
   }
 
