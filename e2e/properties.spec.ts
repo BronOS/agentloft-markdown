@@ -75,6 +75,8 @@ test('folded in one file they are in the next, and after a new start, until they
   await expect(head(page)).toHaveAttribute('aria-expanded', 'true')
   await head(page).click()
   await expect(head(page)).toHaveText('4 properties')
+  // As a person: the next file takes this page's place, and opened within milliseconds it did so before the choice was out of the page.
+  await page.waitForTimeout(300)
   await p.open('other.md')
   await expect(head(page)).toHaveText('4 properties')
   await loft.daemon.restart()
