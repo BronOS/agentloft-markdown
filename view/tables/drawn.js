@@ -11,6 +11,7 @@ import { isGone } from '../there.js'
 import { cells } from './cells.js'
 import { fromSource } from './edits.js'
 import { foundAt, tableOf, tables } from './found.js'
+import { Handles, handlesOf } from './handles.js'
 
 const { WidgetType } = sdk.view
 const { getSearchQuery, searchPanelOpen } = sdk.search
@@ -307,7 +308,9 @@ export class Drawn extends WidgetType {
   /** @param {View} view @override */
   toDOM(view) {
     const dom = make('div')
-    const [scroll, table, head, body] = [make('div', 'md-scroll'), make('table'), make('thead'), make('tbody')]
+    const [around, scroll, table, head, body] = [
+      make('div', 'md-around'), make('div', 'md-scroll'), make('table'), make('thead'), make('tbody'),
+    ]
     if (this.fixed) {
       // So that one gets to its right side with the keys.
       scroll.tabIndex = 0
@@ -316,13 +319,15 @@ export class Drawn extends WidgetType {
     }
     table.append(head, body)
     scroll.append(table)
-    dom.append(scroll)
+    around.append(scroll)
+    dom.append(around)
     const marks = make('div', 'md-marks')
     marks.setAttribute('aria-hidden', 'true')
     dom.prepend(marks)
     shown.set(dom, { widget: this, grid: [], head, body })
     this.listen(view, dom)
     this.fill(view, dom)
+    if (!this.fixed) new Handles(view, dom, around, () => shown.get(dom)?.grid ?? [])
     return dom
   }
 
@@ -334,11 +339,13 @@ export class Drawn extends WidgetType {
     // The one with the cell that is typed in is no other table's.
     if (on && !on.gone && dom.contains(on.td) !== (this.typedIn(view) !== null) && view.contentDOM.contains(on.td)) return false
     this.fill(view, dom)
+    handlesOf(dom)?.changed()
     return true
   }
 
   /** @param {HTMLElement} dom @override */
   destroy(dom) {
+    handlesOf(dom)?.destroy()
     for (const row of shown.get(dom)?.grid ?? []) for (const td of row) forget(td)
   }
 
@@ -390,7 +397,8 @@ export class Drawn extends WidgetType {
     if (columns === 0 || (from === 0) !== (to === 0)) {
       grid = this.texts.map((_, r) => row(r))
       pivot = -1
-    } else if (columns !== this.width) {
+    } else if (columns !== this.width || (pivot >= 0 && is.grid[pivot]?.[on?.c ?? 0] !== on?.td)) {
+      // Other columns, or in another order: only the cell that is typed in is the same.
       grid = this.texts.map((_, r) => (pivot >= 0 && r === to && on !== null
         ? Array.from({ length: this.width }, (_, c) => (c === on.c ? on.td : cell(r, c))) : row(r)))
       if (pivot >= 0 && on !== null) {
@@ -475,7 +483,7 @@ export class Drawn extends WidgetType {
     }
     dom.addEventListener('mousedown', (e) => {
       const { target } = e
-      if (!(target instanceof Element) || target.closest('.md-table .cm-editor')) return
+      if (!(target instanceof Element) || target.closest('.md-table .cm-editor, .md-hands')) return
       const at = goes(e)
       press = null
       if (at !== null && e.button === 0 && !e.shiftKey && !e.altKey) {

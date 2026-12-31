@@ -444,6 +444,16 @@ export function moveRow(state, table, r, to) {
   return [into, lineOut(state, table, r)].toSorted((a, b) => a.from - b.from)
 }
 
+/**
+ * All of it, up to an empty line where it was. What a quote or a list has before its first line stays.
+ * @param {State} state @param {Table} table @returns {Change[]}
+ */
+export function deleteTable(state, { rows, rule }) {
+  const [header, last] = [/** @type {Row} */ (rows[0]), rows.at(-1)]
+  const from = before(state, header).trim() === '' ? header.start : header.from
+  return [{ from, to: Math.max(rule.to, last?.to ?? 0), insert: '' }]
+}
+
 // ── Columns ──
 
 /** The rows and the line of dashes, in the order of the text. @param {Table} table */

@@ -17,7 +17,8 @@ in `docs/plans/`. It needs agentloft 0.12.0.
   the document's headings and what is folded, `still.js` keeps the caret's line in place when the parser comes to the text around it.
   `refs.js` finds the address of a link or a picture, also one that stands on a line of its own (`[id]: address`).
 - `view/tables/`: `found.js` knows every table of the text and draws it in place of its lines, `drawn.js` is what one sees of it, `cells.js`
-  the one cell that is typed in, with an editor of its own.
+  the one cell that is typed in, with an editor of its own. `handles.js` has what lies around a table: the handles to drag and with a menu,
+  and the `+`. All of it goes through `edit` in `cells.js`: one change, one step to undo, and the caret in the cell where one goes on.
 - `view/tables/edits.js`: a table read out of the text, and its edits as plain functions: changes out, no page. An outer pipe is added only
   where the row would be no row without it. `test/edits.test.mjs` tries thousands of random tables; after a change there run it once with
   many more (`seed <= 200000`, half a minute).

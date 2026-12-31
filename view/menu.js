@@ -7,7 +7,7 @@ export const isOpen = (menu) => menu.matches(':popover-open')
 
 /** Makes a menu of an element with the attribute `popover`. @param {HTMLElement} menu @returns {() => HTMLElement[]} its items */
 export function asMenu(menu) {
-  const items = () => /** @type {HTMLElement[]} */ ([...menu.children].filter((e) => e.role === 'menuitem'))
+  const items = () => /** @type {HTMLElement[]} */ ([...menu.children].filter((e) => e.matches('[role^=menuitem]:not(:disabled)')))
   menu.addEventListener('keydown', (e) => {
     if (e.key === 'Tab') return menu.hidePopover()
     if (e.metaKey || e.ctrlKey || e.altKey) return
@@ -38,6 +38,17 @@ const PATHS = {
   fileplus: 'M12 20H7V4h7l4 4v4M14 4v4h4M17 15v6M14 18h6',
   pen: 'M4 20l4-1 11-11-3-3L5 16zM14 6l3 3',
   globe: 'M12 3a9 9 0 100 18 9 9 0 000-18zM3 12h18M12 3c3 3 3 15 0 18M12 3c-3 3-3 15 0 18',
+  grip: 'M9 6h.01M15 6h.01M9 12h.01M15 12h.01M9 18h.01M15 18h.01',
+  plus: 'M12 5v14M5 12h14',
+  trash: 'M5 7h14M9 7V4h6v3M6 7l1 13h10l1-13',
+  fit: 'M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5',
+  goleft: 'M19 12H5M11 6l-6 6 6 6',
+  goright: 'M5 12h14M13 6l6 6-6 6',
+  goup: 'M12 19V5M6 11l6-6 6 6',
+  godown: 'M12 5v14M6 13l6 6 6-6',
+  left: 'M4 6h16M4 12h10M4 18h13',
+  center: 'M4 6h16M7 12h10M5.5 18h13',
+  right: 'M4 6h16M10 12h10M7 18h13',
 }
 /** agentloft's own pictures, drawn as there. @param {keyof typeof PATHS} name */
 export function icon(name) {
@@ -51,15 +62,24 @@ export function icon(name) {
   return svg
 }
 
+/**
+ * @typedef {object} Item
+ * @property {keyof typeof PATHS} icon
+ * @property {string} words
+ * @property {() => void} press
+ * @property {boolean} [off] it can do nothing here
+ * @property {boolean} [on] of several, whether it is the one that is so now
+ */
+
 /** Of the last one: a second click takes its place. @type {HTMLElement | null} */
 let last = null
 
 /**
  * A small menu below a word of the text; without items it only says something.
  * @param {{ left: number, bottom: number }} spot @param {string} words what it is about @param {boolean} seen the words are shown too
- * @param {{ icon: keyof typeof PATHS, words: string, press: () => void }[]} items
+ * @param {Item[]} items @param {() => void} [closed] the menu is gone, whatever was pressed
  */
-export function pop(spot, words, seen, items) {
+export function pop(spot, words, seen, items, closed) {
   last?.remove()
   const menu = last = document.createElement('div')
   menu.className = 'al-menu md-pop'
@@ -72,11 +92,13 @@ export function pop(spot, words, seen, items) {
     line.textContent = words
     menu.append(line)
   }
-  for (const { icon: name, words: label, press } of items) {
+  for (const { icon: name, words: label, press, off = false, on } of items) {
     const [item, text] = [document.createElement('button'), document.createElement('span')]
     item.type = 'button'
     item.className = 'al-mi'
-    item.setAttribute('role', 'menuitem')
+    item.setAttribute('role', on === undefined ? 'menuitem' : 'menuitemradio')
+    if (on !== undefined) item.setAttribute('aria-checked', String(on))
+    item.disabled = off
     item.tabIndex = -1
     text.className = 'al-lbl'
     text.textContent = item.title = label
@@ -88,7 +110,11 @@ export function pop(spot, words, seen, items) {
     menu.append(item)
   }
   const all = asMenu(menu)
-  menu.addEventListener('toggle', (e) => e.newState === 'closed' && menu.remove())
+  menu.addEventListener('toggle', (e) => {
+    if (e.newState !== 'closed') return
+    menu.remove()
+    closed?.()
+  })
   document.getElementById('page')?.append(menu)
   menu.showPopover()
   /** @param {number} at @param {number} size @param {number} room */
@@ -96,6 +122,7 @@ export function pop(spot, words, seen, items) {
   menu.style.left = `${inside(spot.left, menu.offsetWidth, innerWidth)}px`
   menu.style.top = `${inside(spot.bottom + 6, menu.offsetHeight, innerHeight)}px`
   all()[0]?.focus()
+  return menu
 }
 
 /** What a click opened stands beside its word no longer. */

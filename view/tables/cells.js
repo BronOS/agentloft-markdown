@@ -7,13 +7,14 @@
 // into cells by itself.
 
 import * as sdk from '/sdk/1/editor.js'
-import { followAt } from '../follow.js'
+import { followAt, mac } from '../follow.js'
 import { foldKeys } from '../live/headings.js'
 import { refs } from '../live/refs.js'
 import { heard } from '../there.js'
 import { drawAgain, drawCell, tdOf } from './drawn.js'
 import { addRow, around, endOf, fromSource, mended, sameCell } from './edits.js'
 import { apart, canType, chosen, foundAt, fromCell, placeAt, tableOf, tables } from './found.js'
+import { handlesOf, onHandle } from './handles.js'
 
 const { Annotation, EditorSelection, EditorState, Prec, Transaction } = sdk.state
 const { Decoration, Direction, EditorView, MatchDecorator, ViewPlugin, WidgetType, keymap } = sdk.view
@@ -108,6 +109,13 @@ const onlyChosen = EditorView.domEventHandlers({
 
 /** A cell that one gets into is asked to be seen so. */
 const NEAREST = { y: 'nearest', yMargin: 5 }
+
+/** Where the text of a cell is, or where it would come. @param {State} state @param {Found} found @param {{ r: number, c: number }} at */
+function placeOf(state, found, { r, c }) {
+  const row = tableOf(state, found).rows[r]
+  const at = row === undefined ? found.from : endOf(row)
+  return row?.cells[c] ?? { from: at, to: at }
+}
 
 class Cells {
   /** @param {View} view */
@@ -362,7 +370,8 @@ class Cells {
           looks,
           EditorView.lineWrapping,
           onlyChosen,
-          EditorView.contentAttributes.of({ 'aria-label': label }),
+          // The key to the table's handles.
+          EditorView.contentAttributes.of({ 'aria-label': label, 'aria-keyshortcuts': mac ? 'Meta+/' : 'Control+/' }),
           Prec.highest(keymap.of(this.keys())),
           keymap.of(standardKeymap),
           // To the find bar, or to another part of the window: then it stays, for when the keys come back.
@@ -476,10 +485,64 @@ class Cells {
 
   /** A row below the last one, and into it. @param {number} c */
   addRow(c) {
-    const { found, table } = this.here()
-    const [{ view }, r] = [this, table.rows.length]
-    view.dispatch({ changes: addRow(view.state, table, r), userEvent: 'input', annotations: isolateHistory.of('full') })
-    return this.open(foundAt(view.state, found.from), r, c)
+    const { found, table, r } = this.here()
+    const to = table.rows.length
+    return this.edit(found, addRow(this.view.state, table, to), { r, c: this.now?.c ?? c }, { r: to, c }, 'input.table')
+  }
+
+  /**
+   * Rows or columns of a table change, in one step to undo, and the caret goes to a cell of what it is then.
+   * @param {Found} found @param {readonly Change[]} changes
+   * @param {{ r: number, c: number }} seat where the caret is before it: there an undo brings it back
+   * @param {{ r: number, c: number } | null} to null when there is no table any more: the caret is where it was
+   * @param {string} userEvent @param {boolean} [same] the cell is the same one, and the caret stays between the same letters
+   */
+  edit(found, changes, seat, to, userEvent, same = false) {
+    const { view } = this
+    if (!canType(view.state)) return false
+    const place = chosen(view.state)
+    const { main } = view.state.selection
+    const from = tableOf(view.state, found).rows[seat.r]?.cells[seat.c]?.from ?? 0
+    /** @type {{ anchor: number, head: number } | null} */
+    let inside = null
+    if (place?.found === found && place.r === seat.r && place.c === seat.c) {
+      if (same && place.cell !== undefined) inside = { anchor: main.anchor - from, head: main.head - from }
+    } else view.dispatch({ selection: { anchor: placeOf(view.state, found, seat).to } })
+    /** @param {State} state @param {Found | null} now @returns {{ anchor: number, head: number }} */
+    const goes = (state, now) => {
+      if (now === null || to === null) return { anchor: found.from, head: found.from }
+      const cell = placeOf(state, now, to)
+      const at = (/** @type {number} */ n) => Math.max(cell.from, Math.min(cell.from + n, cell.to))
+      return inside === null ? { anchor: cell.to, head: cell.to } : { anchor: at(inside.anchor), head: at(inside.head) }
+    }
+    if (changes.length > 0) {
+      const { doc } = view.state
+      const then = view.state.update({ changes }).state
+      const selection = to === null ? { anchor: changes[0]?.from ?? 0 } : goes(then, foundAt(then, found.from))
+      view.dispatch({ changes, selection, userEvent, annotations: isolateHistory.of('full') })
+      // The document may have refused it.
+      if (view.state.doc === doc) to = seat
+      else if (to === null) {
+        view.dispatch({ scrollIntoView: true })
+        view.focus()
+        return true
+      }
+    }
+    if (to === null) return false
+    const now = foundAt(view.state, found.from)
+    return this.open(now, to.r, to.c, goes(view.state, now))
+  }
+
+  /** The row that one is in goes one up or down, as a line of the text does by the same key. @param {-1 | 1} by */
+  moveRow(by) {
+    const { table, r, c } = this.here()
+    const to = r + by
+    if (r > 0 && to > 0 && to < table.rows.length) {
+      const hands = handlesOf(this.now?.td)
+      hands?.go({ r, c })
+      hands?.move('row', r, to)
+    }
+    return true
   }
 
   /** @returns {import('/sdk/1/editor.js').view.KeyBinding[]} */
@@ -536,6 +599,16 @@ class Cells {
       { key: 'ArrowRight', run: side(true) },
       { key: 'ArrowLeft', run: side(false) },
       { key: 'Escape', run: () => escape(view) },
+      { key: 'Alt-ArrowUp', run: () => this.moveRow(-1) },
+      { key: 'Alt-ArrowDown', run: () => this.moveRow(1) },
+      {
+        key: 'Mod-/',
+        run: () => {
+          const { r, c } = this.here()
+          return handlesOf(this.now?.td)?.enter({ r, c }) ?? false
+        },
+        preventDefault: true,
+      },
       { key: 'PageDown', run: doc(cursorPageDown) },
       { key: 'PageUp', run: doc(cursorPageUp) },
       { key: 'Mod-Home', mac: 'Cmd-ArrowUp', run: doc(cursorDocStart) },
@@ -577,6 +650,7 @@ export const cells = ViewPlugin.fromClass(Cells)
 
 /** Escape closes the find bar first, as in the text. @param {View} view */
 function escape(view) {
+  if (onHandle()) return onHandle()?.back() ?? false
   const plugin = view.plugin(cells)
   if (!plugin?.now?.ed.hasFocus) return false
   return closeSearchPanel(view) || plugin.out(false, false)
