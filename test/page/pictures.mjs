@@ -295,4 +295,74 @@ test('a path that is typed is asked for when one stops, and not letter by letter
   await doc.type('cdefgh.svg')
   await expect(shown(doc, 'a')).toBeVisible()
   expect(await doc.calls('picture')).toEqual([['b'], ['bcdefgh.svg']])
+  // Also by a slow hand: no letter's own time runs out while the next ones are typed.
+  await doc.open('![a](b)\n\nlast\n', { pictures: { 'bcdefgh.svg': SIZED } })
+  await doc.at('b)', { after: false })
+  await doc.press('ArrowRight')
+  await expect.poll(() => doc.calls('picture')).toEqual([['b']])
+  await doc.page.keyboard.type('cdefgh.svg', { delay: 150 })
+  await expect(shown(doc, 'a')).toBeVisible()
+  expect(await doc.calls('picture')).toEqual([['b'], ['bcdefgh.svg']])
+})
+
+test('a picture that is made later is drawn, also when it was known before that it is not there', async ({ doc, page }) => {
+  await doc.open(`[board](board.png)\n\n${'line\n\n'.repeat(80)}![The board](board.png)\n`)
+  await expect(page.locator('.md-gone')).toHaveCount(1)
+  await doc.scroller.evaluate((e) => { e.scrollTop = e.scrollHeight })
+  await expect(picture(doc, 'The board')).toHaveText('The board board.png is not there')
+  await page.evaluate(({ png }) => {
+    globalThis.stand.there(['board.png'], { 'board.png': png })
+    const now = performance.now.bind(performance)
+    performance.now = () => now() + 20_000
+    dispatchEvent(new Event('focus'))
+  }, { png: PNG })
+  await expect(shown(doc, 'The board')).toBeVisible()
+})
+
+test('a picture that was half written is asked for again, and one that stays so not for ever', async ({ doc, page }) => {
+  // What waits for 15 seconds waits for a moment.
+  await page.addInitScript(() => {
+    const wait = globalThis.setTimeout
+    globalThis.setTimeout = (what, ms, ...more) => wait(what, ms === 15_000 ? 150 : ms, ...more)
+  })
+  await doc.open('![Half](half.png)\n\n![Bad](bad.png)\n', {
+    files: ['half.png', 'bad.png'], pictures: { 'half.png': PNG.slice(0, 40), 'bad.png': btoa('no picture') },
+  })
+  await expect(picture(doc, 'Half')).toHaveText('Half half.png cannot be shown here')
+  await page.evaluate((png) => globalThis.stand.there(['half.png', 'bad.png'], { 'half.png': png }), PNG)
+  await expect(shown(doc, 'Half')).toBeVisible()
+  const bad = async () => (await doc.calls('picture')).filter(([p]) => p === 'bad.png').length
+  await expect.poll(bad).toBe(4)
+  await page.waitForTimeout(500)
+  expect(await bad()).toBe(4)
+  await expect(picture(doc, 'Bad')).toHaveText('Bad bad.png cannot be shown here')
+})
+
+test('of a double click on a picture the first is the one', async ({ doc, page }) => {
+  await doc.open(`![Build](https://ci.example/b.svg)
+
+a ![small](https://ci.example/s.svg) one
+
+[![Linked](a.svg)](https://ci.example/page)
+`, { pictures: { 'a.svg': SIZED } })
+  await page.getByRole('button', { name: 'Open in the Browser' }).dblclick()
+  await page.getByRole('button', { name: 'small' }).dblclick()
+  await shown(doc, 'Linked').dblclick()
+  expect((await doc.calls('openLink')).map(([p]) => p)).toEqual(
+    ['b.svg', 's.svg', 'page'].map((p) => `https://ci.example/${p}`),
+  )
+})
+
+test('an SVG that never ends its first tag costs no time', async ({ doc, page }) => {
+  await doc.open('text\n')
+  const ms = await page.evaluate(async () => {
+    const { isShape } = await import('/v/page/view/pictures.js')
+    const of = (text) => isShape(new Blob([text], { type: 'image/svg+xml' }))
+    const read = [await of('<?xml version="1.0"?><svg viewBox="0 0 4 1">'), await of('<svg viewBox="0 0 4 1" width="4">')]
+    if (read.join() !== 'true,false') throw new Error('not read')
+    const from = performance.now()
+    for (let i = 0; i < 5; i++) await of('<svg '.repeat(20_000))
+    return performance.now() - from
+  })
+  expect(ms).toBeLessThan(300)
 })

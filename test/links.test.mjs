@@ -155,6 +155,12 @@ test('an address is the link’s own, whatever address is among its words', asyn
   assert.deepEqual(await addresses('[**https://bank.example**](b.md) [![https://c.example](c.png)](d.md)'), {
     '[**https://bank.example**](b.md)': 'b.md', '![https://c.example](c.png)': 'c.png', '[![https://c.example](c.png)](d.md)': 'd.md',
   })
+  // In `<…>` too, a mail address, and in the words of a picture.
+  const inner = '[<https://bank.example/>](https://other.example/x) [<me@bank.example>](evil.md) ![<https://c.example>](c.png)'
+  assert.deepEqual(await addresses(inner), {
+    '[<https://bank.example/>](https://other.example/x)': 'https://other.example/x', '[<me@bank.example>](evil.md)': 'evil.md',
+    '![<https://c.example>](c.png)': 'c.png',
+  })
   const state = await stateOf('[https://bank.example](https://other.example)', refs)
   assert.equal(linkAt(state, 4, 1).address.text, 'https://other.example')
   assert.equal(linkAt(state, 4, 1).from, 0)

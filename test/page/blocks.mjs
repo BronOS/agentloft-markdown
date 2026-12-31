@@ -468,6 +468,77 @@ test('the end of a folded heading is the end of its words, and the arrow goes on
   expect(await visible(doc)).toContain('five')
 })
 
+test('one folded part in another: the outer one is what one sees, whichever was folded first', async ({ doc, page }) => {
+  const mac = process.platform === 'darwin'
+  const both = async () => {
+    await doc.open(FOLDED)
+    await doc.at('five')
+    await fold(doc, 'Three').click()
+    await fold(doc, 'Two').click()
+    expect(await visible(doc)).toEqual(folded)
+  }
+  for (const key of mac ? ['Control+k', 'Meta+Delete'] : ['Control+Shift+Delete']) {
+    await both()
+    await doc.at('Two')
+    await page.keyboard.press(key)
+    expect(await doc.text(), key).toBe(FOLDED.replace('## Two', '## '))
+    // At the end of its words there is nothing to delete: the part is shown, and the one in it stays folded.
+    await both()
+    await doc.at('## Two', { after: true })
+    await page.keyboard.press(key)
+    expect(await doc.text(), key).toBe(FOLDED)
+    expect(await visible(doc)).toEqual(['# One', 'one', '## Two', 'two', '### Three…', '## Four', 'four', '# Five', 'five'])
+  }
+  await both()
+  await doc.at('Two')
+  await doc.press('End')
+  expect(await doc.caret()).toBe(FOLDED.indexOf('## Two') + 6)
+  expect(await visible(doc)).toEqual(folded)
+  await doc.at('five')
+  const { y, height } = await page.locator('.md-heading', { hasText: 'Two' }).boundingBox()
+  await page.mouse.click(700, y + height - 12)
+  expect(await doc.caret()).toBe(FOLDED.indexOf('## Two') + 6)
+  expect(await visible(doc)).toEqual(folded)
+})
+
+test('all of the text is selected with its last part, also when that is folded', async ({ doc, page }) => {
+  const all = [0, FOLDED.length]
+  const mac = process.platform === 'darwin'
+  const toEnd = mac ? 'Meta+Shift+ArrowDown' : 'Control+Shift+End'
+  const last = async (words) => {
+    await doc.open(FOLDED)
+    await doc.at('one')
+    await fold(doc, 'Five').click()
+    await doc.at(words)
+  }
+  // From any place, the last heading itself too.
+  for (const words of ['one', '# Five', 'Five']) {
+    await last(words)
+    await doc.press('Mod+a')
+    expect(await doc.caret(), words).toEqual(all)
+    expect(await visible(doc)).toContain('# Five…')
+    await last(words)
+    await page.keyboard.press(toEnd)
+    expect(await doc.caret(), words).toEqual([FOLDED.indexOf(words), FOLDED.length])
+  }
+  await last('one')
+  await doc.press('Mod+a', 'Backspace')
+  expect(await doc.text()).toBe('')
+  // By the mouse from above, down over its end.
+  await last('one')
+  const from = await page.getByText('four', { exact: true }).boundingBox()
+  const to = await page.locator('.md-more').boundingBox()
+  await page.mouse.move(from.x + 1, from.y + 8)
+  await page.mouse.down()
+  await page.mouse.move(to.x + 60, to.y + to.height / 2, { steps: 5 })
+  await page.mouse.up()
+  expect(await doc.caret()).toEqual([FOLDED.indexOf('four'), FOLDED.length])
+  // To the end of the line is no more than its words.
+  await last('Five')
+  await doc.press('Shift+End')
+  expect(await doc.caret()).toEqual([FOLDED.indexOf('Five'), FOLDED.indexOf('Five') + 4])
+})
+
 test('a part that another program takes away does not fold the next one', async ({ doc }) => {
   await foldTwo(doc)
   await doc.disk('# One\n\none\n\n## Four\n\nfour\n\n# Five\n\nfive\n')

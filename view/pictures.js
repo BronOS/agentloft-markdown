@@ -23,6 +23,7 @@ const { EditorView, ViewPlugin, WidgetType, keymap } = sdk.view
  * @property {number} height
  * @property {boolean} wide it has no size of its own but only its shape: as wide as the text
  * @property {number} bytes
+ * @property {number} tries how often it came and could not be shown
  * @property {Map<HTMLElement, () => void>} shown where it is on the page, and what draws it there
  */
 
@@ -35,6 +36,8 @@ const AWAY_BYTES = 32 * 1024 * 1024
 const TYPED_MS = 400
 /** One that did not come for another reason than that there is none is asked for again. */
 const AGAIN_MS = 15_000
+/** So often also one that no browser shows: somebody may be writing it. */
+const TRIES = 3
 
 /** The size of a picture that the browser can show; fails when it cannot. @param {string} url @returns {Promise<[number, number]>} */
 const sizeOf = (url) => new Promise((done, fail) => {
@@ -45,9 +48,12 @@ const sizeOf = (url) => new Promise((done, fail) => {
 })
 
 /** An SVG often says only what shape it has, and browsers make up a size. @param {Blob} blob */
-async function isShape(blob) {
+export async function isShape(blob) {
   if (blob.type !== 'image/svg+xml') return false
-  const [root = ''] = /<svg\b[^>]*>/i.exec(await blob.slice(0, 64 * 1024).text()) ?? []
+  const text = await blob.slice(0, 64 * 1024).text()
+  // Looked for once: one expression for all of the tag tries every `<svg` of a file that never ends it.
+  const from = text.search(/<svg\b/i)
+  const root = from < 0 ? '' : text.slice(from, text.indexOf('>', from) + 1)
   return /\sviewBox\s*=/i.test(root) && !/\swidth\s*=\s*["']\s*[\d.]+\s*(?!%)[a-z"'\s]/i.test(root)
 }
 
@@ -62,6 +68,7 @@ class Album {
     this.waiting = []
     this.busy = 0
     this.typed = -Infinity
+    this.timer = 0
     this.over = false
   }
 
@@ -90,7 +97,7 @@ class Album {
   show(path, at, draw) {
     let kept = this.all.get(path)
     if (kept === undefined) {
-      kept = { path, is: 'waits', there: null, url: '', width: 0, height: 0, wide: false, bytes: 0, shown: new Map() }
+      kept = { path, is: 'waits', there: null, url: '', width: 0, height: 0, wide: false, bytes: 0, tries: 0, shown: new Map() }
       this.all.set(path, kept)
     }
     kept.shown.set(at, draw)
@@ -130,11 +137,22 @@ class Album {
     kept.is = 'waits'
     if (this.waiting.includes(kept)) return
     this.waiting.push(kept)
-    const calm = this.typed + TYPED_MS - performance.now()
-    setTimeout(() => this.next(), Math.max(0, calm))
+    this.soon()
+  }
+
+  /** How long to wait until nobody has typed for a moment. */
+  get calm() {
+    return Math.max(0, this.typed + TYPED_MS - performance.now())
+  }
+
+  soon() {
+    clearTimeout(this.timer)
+    this.timer = setTimeout(() => this.next(), this.calm)
   }
 
   next() {
+    // Somebody typed on since the wait began.
+    if (this.waiting.length > 0 && this.calm > 0) return this.soon()
     while (this.busy < AT_ONCE && !this.over) {
       const kept = this.waiting.shift()
       if (kept === undefined) return
@@ -152,13 +170,17 @@ class Album {
       const blob = await this.file.picture(kept.path)
       url = URL.createObjectURL(blob)
       const [[width, height], wide] = await Promise.all([sizeOf(url), isShape(blob)])
-      if (!this.over) Object.assign(kept, { is: 'here', url, width, height, wide, bytes: blob.size })
+      if (!this.over) Object.assign(kept, { is: 'here', tries: 0, url, width, height, wide, bytes: blob.size })
     } catch (/** @type {any} */ e) {
       if (url !== '') URL.revokeObjectURL(url)
       // Bytes that no browser shows are as good as none.
       kept.is = url !== '' || e?.reason === 'notFound' ? 'none' : 'failed'
-      if (url !== '') kept.there = true
-      if (kept.is === 'failed') setTimeout(() => { if (kept.is === 'failed' && !this.over) this.want(kept) }, AGAIN_MS)
+      // Known from here too: when it is made, agentloft tells only what is new to a link that asked before.
+      if (kept.is === 'none') kept.there = url !== ''
+      if (kept.is === 'failed' || (url !== '' && kept.tries++ < TRIES)) {
+        const { is } = kept
+        setTimeout(() => { if (kept.is === is && !this.over) this.want(kept) }, AGAIN_MS)
+      }
     }
     this.busy--
     if (this.over) return URL.revokeObjectURL(url)
@@ -175,6 +197,7 @@ class Album {
 
   destroy() {
     this.over = true
+    clearTimeout(this.timer)
     for (const kept of this.all.values()) this.drop(kept)
   }
 }
@@ -301,6 +324,8 @@ export class Picture extends WidgetType {
 
   /** @param {View} view @param {HTMLElement} out @param {MouseEvent | KeyboardEvent} e */
   press(view, out, e) {
+    // Of a double click the first is the one.
+    if (e.type === 'click' && e.detail > 1) return
     const split = e.metaKey || e.ctrlKey
     const { left, bottom } = out.getBoundingClientRect()
     const pos = view.posAtDOM(out)

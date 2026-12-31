@@ -4,7 +4,7 @@
 import * as sdk from '/sdk/1/editor.js'
 import { propertiesEnd } from './lines.js'
 
-const { ChangeSet, EditorSelection, EditorState, StateEffect, StateField, Transaction } = sdk.state
+const { Annotation, ChangeSet, EditorSelection, EditorState, StateEffect, StateField, Transaction } = sdk.state
 const { Decoration, Direction, EditorView, WidgetType, keymap } = sdk.view
 const { forceParsing, syntaxTree } = sdk.language
 
@@ -113,6 +113,7 @@ function partAt(state, at, was) {
  */
 const setFold = StateEffect.define({ map: ({ at, on }, changes) => ({ at: changes.mapPos(at, 1), on }) })
 
+/** In the order of the text, and of two that end together the outer one first: that is the one that is seen. */
 /** @typedef {{ parts: readonly Part[], drawn: import('/sdk/1/editor.js').view.DecorationSet }} Folds */
 
 /** @param {readonly Part[]} parts @returns {Folds} */
@@ -155,7 +156,7 @@ export const folded = StateField.define({
     }
     // Who goes into a part sees it: with the find bar, with the outline, to a line.
     const ends = tr.state.selection.ranges.flatMap((r) => [r.anchor, r.head])
-    parts = parts.filter(({ from, to }) => !ends.some((pos) => pos > from && pos < to))
+    parts = parts.filter(({ from, to }) => !ends.some((pos) => pos > from && pos < to)).toSorted((a, b) => a.from - b.from)
     const same = !tr.docChanged && parts.length === was.parts.length && parts.every((p, i) => {
       const old = was.parts[i]
       return old !== undefined && p.at === old.at && p.from === old.from && p.to === old.to
@@ -277,15 +278,33 @@ const foldHere = (on) => (view) => {
   return at !== undefined && isFolded(view.state, at) !== on && fold(view, at, on)
 }
 
+/** All up to the end of the text is meant, with what is folded there. @type {import('/sdk/1/editor.js').state.AnnotationType<boolean>} */
+const whole = Annotation.define()
+
+/** Selects to the end of the text, `all` of it or from the caret on. @param {boolean} all @returns {(view: View) => boolean} */
+const toTheEnd = (all) => (view) => {
+  const { state } = view
+  const { length } = state.doc
+  if (!state.field(folded).parts.some((p) => p.to === length)) return false
+  const selection = { anchor: all ? 0 : state.selection.main.anchor, head: length }
+  view.dispatch({ selection, scrollIntoView: !all, annotations: whole.of(true), userEvent: 'select' })
+  return true
+}
+
 /**
  * The end of a folded part and the end of its heading's words are one place on the screen, on the two sides of the `…`. The caret is always
- * at the words: what is typed there belongs to the heading. Only what is selected goes over the `…`, up to the next line.
+ * at the words: what is typed there belongs to the heading. Only what is selected goes over the `…`, up to the next line. Below the last
+ * part there is none: it is selected with all of the text (`toTheEnd`), and by the mouse from a line above it.
  */
 const atWords = EditorState.transactionFilter.of((tr) => {
   if (!tr.selection || tr.docChanged || !tr.isUserEvent('select') || tr.isUserEvent('select.search')) return tr
   const { parts } = tr.startState.field(folded)
   const seen = (/** @type {number} */ pos) => parts.find((p) => p.to === pos)?.from ?? pos
+  const last = parts.find((p) => p.to === tr.startState.doc.length)
+  const all = (/** @type {import('/sdk/1/editor.js').state.SelectionRange} */ r) => last !== undefined && !r.empty && r.to === last.to
+    && (tr.annotation(whole) === true || (tr.isUserEvent('select.pointer') ? r.from < last.at : r.from === 0 && last.at > 0))
   const { ranges, mainIndex } = tr.selection
+  if (ranges.some(all)) return tr
   if (!ranges.some((r) => seen(r.head) !== r.head || seen(r.anchor) !== r.anchor)) return tr
   return [tr, {
     selection: EditorSelection.create(ranges.map((r) => (r.empty ? EditorSelection.cursor(seen(r.head), r.assoc, undefined, r.goalColumn)
@@ -371,6 +390,9 @@ export const folding = [
     { key: 'ArrowRight', run: over('ltr', false), shift: over('ltr', true) },
     { key: 'ArrowLeft', run: over('rtl', false), shift: over('rtl', true) },
     { mac: 'Ctrl-f', run: over('ltr', false), shift: over('ltr', true) },
+    { key: 'Mod-a', run: toTheEnd(true) },
+    { key: 'Mod-End', shift: toTheEnd(false) },
+    { mac: 'Cmd-ArrowDown', shift: toTheEnd(false) },
     { key: 'Ctrl-Shift-[', mac: 'Cmd-Alt-[', run: foldHere(true) },
     { key: 'Ctrl-Shift-]', mac: 'Cmd-Alt-]', run: foldHere(false) },
   ]),

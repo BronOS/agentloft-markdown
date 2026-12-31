@@ -87,11 +87,10 @@ function lookUp(state, words) {
 export function addressOf(state, node) {
   /** @param {Node | null | undefined} url @param {boolean} bare @returns {Address | null} */
   const at = (url, bare) => (url ? { text: state.sliceDoc(url.from, url.to), from: url.from, to: url.to, bare } : null)
-  if (node.name === 'Autolink') return at(node.getChild('URL'), true)
-  if (node.name === 'URL') {
-    // Among the words of a link it is words: `[https://one.example](https://other.example)`.
+  if (node.name === 'URL' || node.name === 'Autolink') {
+    // Among the words of a link it is words, and one click has one address: `[https://one.example](https://other.example)`.
     for (let n = node.parent; n !== null; n = n.parent) if (/^(?:Link|Image|Autolink|LinkReference)$/.test(n.name)) return null
-    return at(node, true)
+    return at(node.name === 'URL' ? node : node.getChild('URL'), true)
   }
   if (node.name !== 'Link' && node.name !== 'Image') return null
   const [open, close, paren] = node.getChildren('LinkMark')
