@@ -66,13 +66,14 @@ function open() {
     for (const b of switches) b.setAttribute('aria-pressed', String(b.dataset.to === now.mode))
     heads.disabled = now.mode === 'source'
   }
-  const chosen = typeof file.kept === 'object' && file.kept !== null
+  /** The person said how the file is shown: on the page before this one, or while the text was still coming. */
+  let chosen = typeof file.kept === 'object' && file.kept !== null
   /** Why the file is shown as source, until the person shows it another way. @type {HTMLElement | null} */
   let why = null
-  /** A text that Live is slow with is shown as source, unless they chose Live on the page before this one. It is their choice then too. */
+  /** A text that Live is slow with is shown as source, unless they chose how it is shown. It is their choice then too. */
   const sized = new Proxy(file, {
-    get: (of, name) => (name !== 'text' ? Reflect.get(of, name) : async () => {
-      const got = await file.text()
+    get: (of, name) => (name !== 'text' ? Reflect.get(of, name) : async (/** @type {Parameters<typeof file.text>} */ ...how) => {
+      const got = await file.text(...how)
       const big = chosen ? null : tooBig(got)
       // Before the editor has the text, so that none of it is drawn twice.
       if (big !== null) asSource(big)
@@ -85,6 +86,7 @@ function open() {
 
   /** @param {Mode} mode */
   const show = (mode) => {
+    chosen = true
     if (mode === now.mode) return
     why?.remove()
     why = null

@@ -5,6 +5,9 @@ import { view as page } from '/sdk/1/view.js'
 /** @param {HTMLElement} menu */
 export const isOpen = (menu) => menu.matches(':popover-open')
 
+/** Esc for the menu that is open: only one is at a time. @type {{ menu: HTMLElement, dispose(): void } | null} */
+let esc = null
+
 /** Makes a menu of an element with the attribute `popover`. @param {HTMLElement} menu @returns {() => HTMLElement[]} its items */
 export function asMenu(menu) {
   const items = () => /** @type {HTMLElement[]} */ ([...menu.children].filter((e) => e.matches('[role^=menuitem]:not(:disabled)')))
@@ -23,12 +26,22 @@ export function asMenu(menu) {
     const item = e.target instanceof Element ? e.target.closest('.al-mi') : null
     if (item instanceof HTMLElement && item !== document.activeElement) item.focus({ preventScroll: true })
   })
-  // Else the key would close the overlay that the file is in.
-  const esc = page.onEscape(() => {
-    if (!menu.isConnected) esc.dispose()
-    if (!menu.isConnected || !isOpen(menu)) return false
-    menu.hidePopover()
-    return true
+  menu.addEventListener('beforetoggle', (e) => {
+    if (e.newState !== 'open') {
+      if (esc?.menu !== menu) return
+      esc.dispose()
+      esc = null
+      return
+    }
+    // One that another took the place of is gone without a word.
+    esc?.dispose()
+    // Else the key would close the overlay that the file is in.
+    const asked = page.onEscape(() => {
+      if (!menu.isConnected || !isOpen(menu)) return false
+      menu.hidePopover()
+      return true
+    })
+    esc = { menu, dispose: () => asked.dispose() }
   })
   return items
 }

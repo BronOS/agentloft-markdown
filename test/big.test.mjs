@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
+import { stateOf } from '../testkit/node.mjs'
 import { cellsIn, MOST_CELLS, MOST_TEXT, tooBig } from '../view/big.js'
+import { readTable } from '../view/tables/edits.js'
 
 const table = (rows, wide, lead = '') => [' h |'.repeat(wide), '---|'.repeat(wide),
   ...Array.from({ length: rows - 1 }, () => ' x |'.repeat(wide))]
@@ -38,5 +40,50 @@ test('it is known at once, whatever the text is', () => {
     const start = performance.now()
     tooBig(text)
     assert.ok(performance.now() - start < 1000, text.slice(0, 8))
+  }
+})
+
+test('a line of any signs is read once', () => {
+  const room = ' '.repeat(9900)
+  for (const line of [`${room}|x`, `|-${room}x`, `|${'- '.repeat(4900)}x`, `|${room}-${room}`, '|:'.repeat(4900)]) {
+    const text = `${line}\n`.repeat(Math.ceil(2e6 / line.length))
+    const start = performance.now()
+    cellsIn(text)
+    assert.ok(performance.now() - start < 1000, line.slice(0, 8))
+  }
+})
+
+/** Numbers that look random and are the same each time. */
+function chance(seed) {
+  let x = seed
+  return (all) => {
+    x = (Math.imul(x, 1_103_515_245) + 12_345) >>> 0
+    return all[(x >>> 8) % all.length]
+  }
+}
+
+test('the rows are those that the parser counts, with a pipe or without one', async () => {
+  assert.equal(cellsIn(`a | b\n--|--\n${'one cell\n'.repeat(3000)}`), 6002)
+  assert.ok(tooBig(`a | b\n--|--\n${'one cell\n'.repeat(3000)}`))
+  const { syntaxTree } = (await import('/sdk/1/editor.js')).language
+  const LINES = ['words', '| c | d |', 'c | d', '|', 'c \\| d', '- item', '-', '# head', '#no', '```', '---', '===', '***', '* * *', '1. one', '2. two', '<div>', '<b>x</b>', '<!-- x',
+    '', '    deep', '  | c |', '> said', '---|---', '`x`', '~~~', '=x', '+ x', '1) x', '-x', '**x**']
+  for (let seed = 1; seed <= 6000; seed++) {
+    const one = chance(seed * 7919)
+    const lead = one(['', '', '> '])
+    const header = one(['a | b', '| a | b |', '| a \\| c | b', 'a'])
+    const lines = [header, one(['--|--', '|---|---|', '| :- | -: |', '|-|-|-|', '|--|'])]
+    for (let n = one([0, 1, 2, 3, 4]); n > 0; n--) lines.push(one(LINES))
+    const text = `${one(['', '', `${lead}Words\n`, `${lead}# Head\n`])}${lines.map((l) => (lead + l).trimEnd()).join('\n')}`
+    // What looks like a table in code or HTML is counted as one.
+    if (/^(?:> )?(?:```|~~~|<div>|<!--)[^]*---\|---/m.test(text)) continue
+    const state = await stateOf(text)
+    let want = 0
+    syntaxTree(state).iterate({ enter(n) {
+      if (n.name !== 'Table') return
+      const { width, rows } = readTable(state, n.node)
+      want = Math.max(want, width * rows.length)
+    } })
+    assert.equal(cellsIn(text), want, `${seed}\n${text}`)
   }
 })

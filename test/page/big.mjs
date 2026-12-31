@@ -53,6 +53,20 @@ test('a smaller table, many small ones, and what the person chose before are sho
   await expect(why(doc)).toHaveCount(0)
 })
 
+test('who chooses while the text still comes keeps the choice', async ({ doc, page }) => {
+  await doc.open(table(1500), { slowText: true })
+  await page.getByRole('button', { name: 'Reading', exact: true }).click()
+  await page.evaluate(() => { globalThis.stand.come() })
+  await expect(doc.body.locator('table')).toBeVisible()
+  await expect(mode(doc)).toHaveText('Reading')
+  await expect(why(doc)).toHaveCount(0)
+})
+
+test('the text is asked for with the time that the editor gives it', async ({ doc }) => {
+  await doc.open('Words')
+  expect(await doc.calls('text')).toEqual([[{ ends: true, within: 60_000 }]])
+})
+
 test('the find bar comes below the notice, and the switch stays where it is', async ({ doc }) => {
   await doc.open(table(1500))
   const tools = doc.page.locator('#tools')

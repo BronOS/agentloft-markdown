@@ -255,3 +255,17 @@ test('the outline and a link to it agree on a heading with a link in it', async 
   await link(doc, 'go').click()
   expect(await doc.caret()).toBe(text.indexOf('See'))
 })
+
+test('a menu that is gone listens for Esc no longer', async ({ doc, page }) => {
+  await doc.open('A [gone](gone.md) and [none](none.md)')
+  const before = await page.evaluate(() => globalThis.stand.listen('escape'))
+  for (let n = 0; n < 6; n++) {
+    // The second click takes the place of the first one's menu.
+    await doc.body.getByText(n % 2 ? 'gone' : 'none', { exact: true }).click()
+    await expect(page.locator('.md-pop')).toHaveCount(1)
+  }
+  expect(await page.evaluate(() => globalThis.stand.listen('escape'))).toBeLessThanOrEqual(before + 1)
+  await doc.press('Escape')
+  await expect(page.locator('.md-pop')).toHaveCount(0)
+  expect(await page.evaluate(() => globalThis.stand.listen('escape'))).toBeLessThanOrEqual(before)
+})

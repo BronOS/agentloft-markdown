@@ -71,6 +71,7 @@ class Doc {
     try {
       // The modules may still come: `ready` is asked once the first of them is there, and not frame by frame.
       await this.page.waitForFunction(() => globalThis.stand !== undefined, undefined, { polling: 10 })
+      if (given.slowText) return
       await this.page.evaluate(() => globalThis.stand.ready())
     } catch (e) {
       // What stopped the page says more than that nothing came.

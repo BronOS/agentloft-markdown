@@ -20,6 +20,7 @@ export { AgentloftError }
  * @property {string[]} [files] the files that are there, as the document's links name them
  * @property {Record<string, string>} [pictures] base64 by path, of a `.svg` its text
  * @property {boolean} [slow] pictures come only when the test says so: `stand.give()`
+ * @property {boolean} [slowText] the text comes only when the test says so, `stand.come()`: then `doc.open` waits for nothing
  * @property {boolean} [slowSave] pictures are saved only when the test says so: `stand.save()`
  * @property {Record<string, string>} [refuses] by the name of a call, the code it is refused with, and its reason after a `/`
  * @property {boolean} [old] an agentloft before 0.12.0
@@ -58,6 +59,9 @@ const waiting = []
 /** And those that are being saved. @type {(() => void)[]} */
 const saves = []
 
+/** The text comes. */
+let come = () => {}
+
 /** @type {string | null} */
 let edited = null
 let text = given.text
@@ -68,7 +72,11 @@ const file = {
   name: given.name ?? 'plan.md',
   line: given.line,
   readOnly: given.readOnly ?? false,
-  text: async () => text,
+  async text(how) {
+    calls.push({ call: 'text', args: [{ ends: how?.signal instanceof AbortSignal, within: how?.timeoutMs }] })
+    if (given.slowText) await new Promise((r) => { come = () => r(undefined) })
+    return text
+  },
   bytes: async () => new TextEncoder().encode(text),
   onLine: on('line'),
   onChange: on('change'),
@@ -224,6 +232,12 @@ const stand = {
   save: () => saves.splice(0).map((go) => go()).length,
   /** What is refused from now on. @param {Record<string, string>} refuses */
   refuse: (refuses) => { given.refuses = refuses },
+  come: () => {
+    given.slowText = false
+    come()
+  },
+  /** How many listen for something. @param {string} name */
+  listen: (name) => heard[name]?.length ?? 0,
   /** agentloft's key for bold; whether the page used it. */
   bold: () => used('bold'),
 }
