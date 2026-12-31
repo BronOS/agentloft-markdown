@@ -389,6 +389,92 @@ test('what is folded stays so in Source and back, and when another program write
   expect(await visible(doc)).toEqual(['# One', 'one', '## Two…', '## Three', 'three', '## Four', 'four', '# Five', 'five'])
 })
 
+/** Folds Two and leaves the caret away from it. */
+const foldTwo = async (doc, text = FOLDED) => {
+  await doc.open(text)
+  await doc.at('five')
+  await fold(doc, 'Two').click()
+  expect(await visible(doc)).toContain('## Two…')
+}
+const folded = ['# One', 'one', '## Two…', '## Four', 'four', '# Five', 'five']
+
+test('nothing that is folded is deleted with the words of its heading', async ({ doc, page }) => {
+  const mac = process.platform === 'darwin'
+  const cases = [
+    ['Two', mac ? ['Control+k'] : [], '## '],
+    ['Two', mac ? ['Meta+Delete'] : ['Control+Shift+Delete'], '## '],
+    ['Two', mac ? ['End', 'Meta+Backspace'] : [], ''],
+    ['Two', ['Home', 'Shift+End', 'x'], 'x'],
+    ['Two', ['End', 'Shift+Home', 'Backspace'], ''],
+  ]
+  for (const [words, keys, left] of cases) {
+    if (keys.length === 0) continue
+    await foldTwo(doc)
+    await doc.at(words)
+    for (const k of keys) await page.keyboard.press(k)
+    const now = await doc.text()
+    expect(now, keys.join(' ')).toBe(FOLDED.replace('## Two', left))
+  }
+  // Three clicks take the heading's line alone.
+  await foldTwo(doc)
+  await page.getByText('Two').click({ clickCount: 3 })
+  await doc.type('New')
+  expect(await doc.text()).toBe(FOLDED.replace('## Two', 'New'))
+  // The line deleted by its key: what was under it is seen.
+  await foldTwo(doc)
+  await doc.at('Two')
+  await page.keyboard.press('ControlOrMeta+Shift+k')
+  expect(await doc.text()).toContain('\ntwo\n\n### Three\n\nthree\n')
+  expect(await visible(doc)).toContain('two')
+  // Who selects over the `…` to the next line takes all of it, as one sees.
+  await foldTwo(doc)
+  await doc.at('## Two')
+  await page.keyboard.press('Shift+ArrowDown')
+  await page.keyboard.press('Backspace')
+  expect(await doc.text()).toBe('# One\n\none\n\n## Four\n\nfour\n\n# Five\n\nfive\n')
+})
+
+test('the end of a folded heading is the end of its words, and the arrow goes on to the next line', async ({ doc, page }) => {
+  const end = FOLDED.indexOf('## Two') + 6
+  await foldTwo(doc)
+  await doc.at('Two')
+  for (let i = 0; i < 2; i++) {
+    await doc.press('End')
+    expect(await doc.caret()).toBe(end)
+  }
+  await doc.press('ArrowRight')
+  expect(await doc.caret()).toBe(FOLDED.indexOf('## Four'))
+  await doc.press('ArrowLeft')
+  expect(await doc.caret()).toBe(end)
+  await doc.press('Shift+ArrowRight')
+  expect(await doc.caret()).toEqual([end, FOLDED.indexOf('## Four')])
+  await doc.at('five')
+  const { y, height } = await page.locator('.md-heading', { hasText: 'Two' }).boundingBox()
+  await page.mouse.click(700, y + height - 12)
+  expect(await doc.caret()).toBe(end)
+  expect(await visible(doc)).toEqual(folded)
+  await doc.type(' more')
+  expect(await doc.text()).toBe(FOLDED.replace('## Two', '## Two more'))
+  expect(await visible(doc)).toContain('## Two more…')
+  // The keys mean the part that one sees, and not one that is hidden in it.
+  await page.keyboard.press(process.platform === 'darwin' ? 'Meta+Alt+BracketRight' : 'Control+Shift+BracketRight')
+  expect(await visible(doc)).toContain('three')
+  // Nothing is seen below the last part, so the arrow goes into it, which shows it.
+  await fold(doc, 'Five').click()
+  await doc.at('Five')
+  await doc.press('End', 'ArrowRight')
+  await doc.type('!')
+  expect(await doc.text()).toContain('# Five\n!\nfive')
+  expect(await visible(doc)).toContain('five')
+})
+
+test('a part that another program takes away does not fold the next one', async ({ doc }) => {
+  await foldTwo(doc)
+  await doc.disk('# One\n\none\n\n## Four\n\nfour\n\n# Five\n\nfive\n')
+  await doc.drawn()
+  expect(await visible(doc)).toEqual(['# One', 'one', '## Four', 'four', '# Five', 'five'])
+})
+
 // ── The outline ──
 
 const opener = (doc) => doc.page.getByRole('button', { name: 'Outline' })

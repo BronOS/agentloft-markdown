@@ -4,8 +4,8 @@
 import * as sdk from '/sdk/1/editor.js'
 import { propertiesEnd } from './lines.js'
 
-const { StateEffect, StateField, Transaction } = sdk.state
-const { Decoration, EditorView, WidgetType, keymap } = sdk.view
+const { ChangeSet, EditorSelection, EditorState, StateEffect, StateField, Transaction } = sdk.state
+const { Decoration, Direction, EditorView, WidgetType, keymap } = sdk.view
 const { forceParsing, syntaxTree } = sdk.language
 
 /** @typedef {import('./lines.js').State} State */
@@ -148,6 +148,11 @@ export const folded = StateField.define({
     if (tr.docChanged || read || asked.length > 0) {
       parts = parts.map((p) => partAt(tr.state, p.at, p.from < p.to ? p : null)).filter((p) => p !== null)
     }
+    // Another program took the part away, and at its place is now the next one, which nobody folded.
+    if (tr.docChanged && tr.annotation(Transaction.addToHistory) === false) {
+      const names = was.parts.map(({ at, from }) => tr.startState.sliceDoc(at, from))
+      parts = parts.filter(({ at, from }) => names.includes(tr.state.sliceDoc(at, from)))
+    }
     // Who goes into a part sees it: with the find bar, with the outline, to a line.
     const ends = tr.state.selection.ranges.flatMap((r) => [r.anchor, r.head])
     parts = parts.filter(({ from, to }) => !ends.some((pos) => pos > from && pos < to))
@@ -164,6 +169,9 @@ export const isFolded = (state, at) => state.field(folded, false)?.parts.some((p
 
 /** This line is in a folded part. @param {State} state @param {number} from where it begins */
 export const isAway = (state, from) => state.field(folded, false)?.parts.some((p) => from > p.from && from <= p.to) ?? false
+
+/** The `…` of a folded part is right after `pos`. @param {State} state @param {number} pos */
+export const besideFold = (state, pos) => state.field(folded, false)?.parts.some((p) => p.from === pos) ?? false
 
 /** @param {View} view @param {number} at the start of the heading's line @param {boolean} on */
 export function fold(view, at, on) {
@@ -253,14 +261,106 @@ class More extends WidgetType {
 /** The part that the caret is in is folded, or shown again. @param {boolean} on @returns {(view: View) => boolean} */
 const foldHere = (on) => (view) => {
   const { head } = view.state.selection.main
-  const at = headings(view.state).findLast((h) => h.at <= head)?.at
+  // Of a part that is folded one sees the heading alone, and none of those in it.
+  const seen = view.state.field(folded).parts.find((p) => p.at <= head && head <= p.to)
+  const at = seen?.at ?? headings(view.state).findLast((h) => h.at <= head)?.at
   return at !== undefined && isFolded(view.state, at) !== on && fold(view, at, on)
 }
+
+/**
+ * The end of a folded part and the end of its heading's words are one place on the screen, on the two sides of the `…`. The caret is always
+ * at the words: what is typed there belongs to the heading. Only what is selected goes over the `…`, up to the next line.
+ */
+const atWords = EditorState.transactionFilter.of((tr) => {
+  if (!tr.selection || tr.docChanged || !tr.isUserEvent('select') || tr.isUserEvent('select.search')) return tr
+  const { parts } = tr.startState.field(folded)
+  const seen = (/** @type {number} */ pos) => parts.find((p) => p.to === pos)?.from ?? pos
+  const { ranges, mainIndex } = tr.selection
+  if (!ranges.some((r) => seen(r.head) !== r.head || seen(r.anchor) !== r.anchor)) return tr
+  return [tr, {
+    selection: EditorSelection.create(ranges.map((r) => (r.empty ? EditorSelection.cursor(seen(r.head), r.assoc, undefined, r.goalColumn)
+      : EditorSelection.range(seen(r.anchor), seen(r.head), r.goalColumn))), mainIndex),
+  }]
+})
+
+/** Over the `…` to the next line, which the arrow does not find by itself. @param {'ltr' | 'rtl'} way @param {boolean} select */
+const over = (way, select) => (/** @type {View} */ view) => {
+  const { state } = view
+  const { main, ranges } = state.selection
+  const part = state.field(folded).parts.find((p) => p.from === main.head)
+  if (part === undefined || ranges.length > 1 || (!select && !main.empty) || part.to >= state.doc.length) return false
+  if ((view.textDirectionAt(main.head) === Direction.RTL) !== (way === 'rtl')) return false
+  const to = part.to + 1
+  const selection = select ? EditorSelection.range(main.anchor, to) : EditorSelection.cursor(to)
+  view.dispatch({ selection, scrollIntoView: true, userEvent: 'select' })
+  return true
+}
+
+/**
+ * What deletes to the end of a line, or all of it, means what one sees of the line: a folded part goes only when it is selected. When nothing
+ * else would be deleted the part is shown. Typing is watched as well: Safari may take the `…` for a letter of the line, and give the
+ * line with that sign in place of all that is hidden.
+ */
+const spared = EditorState.transactionFilter.of((tr) => {
+  if (!tr.docChanged || !(tr.isUserEvent('delete') || tr.isUserEvent('input'))) return tr
+  const { startState: state } = tr
+  const chosen = state.selection.ranges
+  const parts = state.field(folded).parts.filter(({ from, to }) => !chosen.some((r) => r.from <= from && r.to >= to))
+  /** @type {{ from: number, to: number, insert: string }[]} */
+  const changes = []
+  /** @type {Set<number>} */
+  const spares = new Set()
+  tr.changes.iterChanges((a, b, _c, _d, inserted) => {
+    const inside = parts.filter((p) => p.from >= a && p.to <= b)
+    let [from, insert] = [a, inserted.toString()]
+    if (inside.length > 0) insert = insert.replaceAll('…', '')
+    for (const p of inside) {
+      if (p.from < from) continue
+      spares.add(p.at)
+      if (p.from > from || insert !== '') changes.push({ from, to: p.from, insert })
+      from = p.to
+      insert = ''
+    }
+    if (b > from || insert !== '') changes.push({ from, to: b, insert })
+  })
+  if (spares.size === 0) return tr
+  if (changes.length === 0) return { effects: [...spares].map((at) => setFold.of({ at, on: false })) }
+  const event = tr.annotation(Transaction.userEvent)
+  const made = ChangeSet.of(changes, state.doc.length)
+  const [first] = changes
+  const caret = first === undefined ? 0 : first.from + first.insert.length
+  return { changes: made, selection: { anchor: caret }, scrollIntoView: true, ...(event === undefined ? {} : { userEvent: event }) }
+})
+
+/** Three clicks take the line that one sees, without what is folded under it. */
+const wholeLine = EditorView.mouseSelectionStyle.of((view, press) => {
+  if (press.button !== 0 || press.detail !== 3 || press.shiftKey || press.altKey || press.metaKey || press.ctrlKey) return null
+  const pos = view.posAtCoords({ x: press.clientX, y: press.clientY }, false)
+  let part = view.state.field(folded).parts.find((p) => p.at <= pos && pos <= p.to)
+  if (part === undefined) return null
+  return {
+    get(now) {
+      if (part === undefined) return view.state.selection
+      const moved = Math.abs(now.clientX - press.clientX) + Math.abs(now.clientY - press.clientY)
+      const to = moved < 4 ? part.from : view.posAtCoords({ x: now.clientX, y: now.clientY }, false)
+      return to < part.at ? EditorSelection.single(part.from, to) : EditorSelection.single(part.at, Math.max(to, part.from))
+    },
+    update(u) {
+      if (u.docChanged) part = u.state.field(folded).parts.find((p) => p.at === u.changes.mapPos(part?.at ?? 0, 1))
+    },
+  }
+})
 
 /** Folding where the text is drawn. The keys are CodeMirror's own for it. */
 export const folding = [
   EditorView.decorations.compute([folded], (state) => state.field(folded).drawn),
+  atWords,
+  spared,
+  wholeLine,
   keymap.of([
+    { key: 'ArrowRight', run: over('ltr', false), shift: over('ltr', true) },
+    { key: 'ArrowLeft', run: over('rtl', false), shift: over('rtl', true) },
+    { mac: 'Ctrl-f', run: over('ltr', false), shift: over('ltr', true) },
     { key: 'Ctrl-Shift-[', mac: 'Cmd-Alt-[', run: foldHere(true) },
     { key: 'Ctrl-Shift-]', mac: 'Cmd-Alt-]', run: foldHere(false) },
   ]),

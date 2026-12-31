@@ -3,7 +3,7 @@
 
 import * as sdk from '/sdk/1/editor.js'
 import { corners, drawProperty } from './blocks.js'
-import { drawFold, folding, isAway } from './headings.js'
+import { besideFold, drawFold, folding, isAway } from './headings.js'
 import { drawLine, isTicked, propertiesEnd, readLine, tickAt } from './lines.js'
 import { atEdges } from './edges.js'
 import { drawMarks } from './marks.js'
@@ -216,11 +216,30 @@ const wordOfFirst = EditorView.mouseSelectionStyle.of((view, press) => {
   }
 })
 
+/**
+ * What is typed over a selection, or beside the `…` of a folded part, goes straight into the text. The browser's own way is to change the page, which is then read: and there the
+ * marks that hang beside a line, and what stands for a folded part, are elements that it takes for lines or for letters.
+ */
+const typedOver = EditorView.domEventHandlers({
+  beforeinput(e, view) {
+    const { state } = view
+    const { main, ranges } = state.selection
+    if (e.inputType !== 'insertText' || !e.data || !e.cancelable || view.composing || state.readOnly) return false
+    if (ranges.every((r) => r.empty && !besideFold(state, r.head))) return false
+    const text = e.data
+    const plainly = () => state.update(state.replaceSelection(text), { userEvent: 'input.type', scrollIntoView: true })
+    // What waits for typed text, a bracket that wraps what is selected for one, has its turn as with the editor's own typing.
+    if (!state.facet(EditorView.inputHandler).some((h) => h(view, main.from, main.to, text, plainly))) view.dispatch(plainly())
+    return true
+  },
+})
+
 /** The drawing, as an extension. */
 export const drawnText = [
   // Last of all, so around the colours of the SDK and not cut up by them: one mark is one element.
   Prec.lowest(drawing),
   wordOfFirst,
+  typedOver,
   atEdges,
   corners,
   folding,

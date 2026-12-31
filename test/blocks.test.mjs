@@ -49,7 +49,7 @@ test('the language of a block of code, and no other of its words', async () => {
 test('Copy takes the code alone, wherever its block is', async () => {
   const copy = async (text) => {
     const state = await stateOf(text)
-    return codeOf(state, codeAt(state, text.search(/`|~|\S {4}|^ {4}/m)), readLine)
+    return codeOf(state, codeAt(state, text.search(/`|~|\S {4}|^(?: {4}|\t)/m)), readLine)
   }
   assert.equal(await copy('a\n\n```ts\nb\n\n  c\n```\nd'), 'b\n\n  c')
   assert.equal(await copy('> ```\n> a\n>\n>   b\n> ```'), 'a\n\n  b')
@@ -59,6 +59,14 @@ test('Copy takes the code alone, wherever its block is', async () => {
   assert.equal(await copy('```\n```'), '')
   assert.equal(await copy('  ```\n  a\n    b\n c\n  ```'), 'a\n  b\nc')
   assert.equal(await copy('    a\n\n      b\n\nc'), 'a\n\n  b')
+  // A tab of the code is the code's, wherever the fence stands.
+  assert.equal(await copy('1. Step\n\n    ```go\n    a {\n    \tb\n    }\n    ```'), 'a {\n\tb\n}')
+  assert.equal(await copy('  ```\n  a:\n  \tb\n  ```'), 'a:\n\tb')
+  assert.equal(await copy('```\n\ta\n```'), '\ta')
+  assert.equal(await copy('    a:\n    \tb'), 'a:\n\tb')
+  assert.equal(await copy('\ta:\n\t\tb'), 'a:\n\tb')
+  // A tab that begins before the fence's place and goes on after it leaves the rest.
+  assert.equal(await copy('  ```\n\ta\n  ```'), '  a')
 })
 
 test('a callout is a quote that begins with its kind', async () => {

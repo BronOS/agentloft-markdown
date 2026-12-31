@@ -7,6 +7,7 @@ import { view as page } from '/sdk/1/view.js'
 
 const { Decoration, EditorView, WidgetType } = sdk.view
 const { syntaxTree } = sdk.language
+const { countColumn } = sdk.state
 
 /** @typedef {import('./lines.js').State} State */
 /** @typedef {import('./lines.js').Line} Line */
@@ -72,6 +73,17 @@ export function rawLine({ doc }, line, node) {
   }
 }
 
+/** How far `to` is right of `from` in this line: a tab goes on to the next fourth column. @param {Line} line @param {number} from @param {number} to */
+const columns = ({ text, from: at }, from, to) => Math.max(0, countColumn(text, 4, to - at) - countColumn(text, 4, from - at))
+
+/** The line from `words` on, without the spaces and tabs of its first `room` columns. @param {Line} line @param {number} words @param {number} room */
+function without(line, words, room) {
+  let at = words
+  while (at < line.to && columns(line, words, at) < room && /[ \t]/.test(line.text[at - line.from] ?? '')) at++
+  // Of a tab that goes on over those columns the rest stays, as spaces.
+  return ' '.repeat(Math.max(0, columns(line, words, at) - room)) + line.text.slice(at - line.from)
+}
+
 /**
  * The code of a block, without its fences and without what the quotes and lists around it put before each line.
  * @param {State} state @param {Node} block @param {Reads} read
@@ -81,11 +93,10 @@ export function codeOf(state, block, read) {
   const out = []
   // Four spaces make a block of code, and as many as stand before a fence are not the code's either.
   const top = doc.lineAt(block.from)
-  const room = block.name === 'CodeBlock' ? 4 : Math.max(0, block.from - read(state, top).words)
-  const before = new RegExp(`^(?: {0,3}\\t| {0,${room}})`)
+  const room = block.name === 'CodeBlock' ? 4 : columns(top, read(state, top).words, block.from)
   for (let at = top.from; at <= block.to;) {
     const line = doc.lineAt(at)
-    if (!rawLine(state, line, block).fence) out.push(doc.sliceString(read(state, line).words, line.to).replace(room > 0 ? before : '', ''))
+    if (!rawLine(state, line, block).fence) out.push(without(line, read(state, line).words, room))
     at = line.to + 1
   }
   return out.join('\n')

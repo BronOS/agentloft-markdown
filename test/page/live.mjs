@@ -327,6 +327,15 @@ test('what is typed becomes a heading, a list and a box as it is typed', async (
   expect(await seen(doc)).toEqual(['- [ ] '])
 })
 
+test('what is typed over a selection replaces it and adds nothing, from the marks of a line on', async ({ doc }) => {
+  for (const [line, left] of [['## Two', 'x'], ['- [ ] do', 'x'], ['> said', 'x'], ['12. go', 'x']]) {
+    await doc.open(`one\n\n${line}\n\nlast\n`)
+    await doc.at(line, { select: true })
+    await doc.type(left)
+    expect(await doc.text(), line).toBe(`one\n\n${left}\n\nlast\n`)
+  }
+})
+
 test('a click beside a mark puts the caret where one clicked', async ({ doc, page }) => {
   const text = '## Heading\n\n- [ ] some **bold** words\n\nשלום **עולם** שוב\n\nlast\n'
   await doc.open(text)
