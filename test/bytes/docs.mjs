@@ -48,7 +48,8 @@ test('texts that nobody tidied up', async ({ doc }) => {
   for (const [name, text] of Object.entries(TIDY)) {
     await same(doc, `${name}.md`, text)
     // What is written back after an edit is the file with that edit alone: a letter typed and taken back again.
-    await doc.body.click({ position: { x: 100, y: 60 } })
+    // Below the handle of a column, when the text begins with a table.
+    await doc.body.click({ position: { x: 100, y: 74 } })
     await doc.type('x')
     expect(await doc.edited(), name).toHaveLength(text.length + 1)
     await doc.press('Mod+z')
