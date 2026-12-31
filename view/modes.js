@@ -4,8 +4,8 @@
 // The whole module, and never a part of it by its name: a name that an older agentloft does not have would stop the page from loading.
 import * as sdk from '/sdk/1/editor.js'
 
-const { Compartment, EditorState, Facet, Prec } = sdk.state
-const { EditorView, highlightActiveLineGutter, lineNumbers } = sdk.view
+const { Compartment, EditorState, Facet, Prec, Transaction } = sdk.state
+const { EditorView, ViewPlugin, highlightActiveLineGutter, lineNumbers } = sdk.view
 
 /** @typedef {'live' | 'source' | 'reading'} Mode */
 
@@ -28,8 +28,28 @@ function only(mode) {
   return all
 }
 
+/**
+ * A text that is read-only stays as it is. `readOnly` alone only asks each command to look, and not all do: the Markdown language's Enter,
+ * Backspace and pasting of an address, or the undo of a selection, which goes past every filter of the state too. So the one door that all
+ * changes come through is watched. The window's own text, a change on the disk, still arrives: it alone stays out of the history.
+ */
+const locked = ViewPlugin.define((view) => {
+  const send = view.dispatch
+  view.dispatch = (/** @type {any[]} */ ...given) => {
+    const [first] = given
+    /** @type {readonly import('/sdk/1/editor.js').state.Transaction[]} */
+    const all = given.length === 1 && first instanceof Transaction ? [first]
+      : given.length === 1 && Array.isArray(first) ? first
+      : [view.state.update(...given)]
+    const no = all.findIndex((tr) => tr.docChanged && tr.startState.readOnly && tr.annotation(Transaction.addToHistory) !== false)
+    // What comes after a refused one was made for the text it would have left.
+    if (no !== 0) send(no < 0 ? all : all.slice(0, no))
+  }
+  return {}
+})
+
 /** The modes as an extension of the editor. @param {Mode} mode the first one */
-export const modes = (mode) => [EditorView.lineWrapping, box.of(only(mode))]
+export const modes = (mode) => [EditorView.lineWrapping, locked, box.of(only(mode))]
 
 /**
  * Shows the text as `mode`. The line of the caret stays where it is on the screen, and when the caret is not in sight, the first one there.

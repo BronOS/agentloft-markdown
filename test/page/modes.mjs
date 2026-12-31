@@ -122,6 +122,60 @@ for (const readOnly of [false, true]) {
   })
 }
 
+// The Markdown language's own keys and pasting do not ask whether a text may be changed, nor does the undo of a selection.
+const PIECES = '- one\n- two\n\n1. first\n2. second\n\n> said\n\nSome words here.\n'
+const URL = { 'text/plain': 'https://example.com/a' }
+for (const [what, readOnly, modes] of [['Reading', false, ['Reading']], ['a read-only file', true, MODES]]) {
+  test(`nothing changes the text in ${what}: keys in a list and a quote`, async ({ doc }) => {
+    await doc.open(PIECES, { readOnly })
+    for (const mode of modes) {
+      await doc.mode(mode)
+      for (const words of ['one', 'second', 'said']) {
+        for (const key of ['Enter', 'Backspace', 'Delete', 'Tab', 'Shift+Tab']) {
+          await doc.at(words)
+          await doc.press(key)
+          expect(await doc.text(), `${key} before “${words}”, ${mode}`).toBe(PIECES)
+        }
+      }
+    }
+    expect(await doc.calls('edited')).toEqual([])
+    // What another program writes is still shown.
+    await doc.disk(PIECES.replace('said', 'said again'))
+    expect(await doc.text()).toContain('> said again\n')
+    expect(await doc.calls('edited')).toEqual([])
+  })
+
+  test(`an address pasted over words makes no link in ${what}`, async ({ doc }) => {
+    await doc.open(PIECES, { readOnly })
+    for (const mode of modes) {
+      await doc.mode(mode)
+      await doc.at('words', { select: true })
+      await doc.paste(URL)
+      expect(await doc.text(), mode).toBe(PIECES)
+    }
+    expect(await doc.calls('edited')).toEqual([])
+  })
+}
+
+test('⌘U takes nothing back in Reading, and what was typed can be undone after it', async ({ doc }) => {
+  const [undo, redo] = process.platform === 'darwin' ? ['Mod+u', 'Mod+Shift+u'] : ['Mod+u', 'Alt+u']
+  await doc.open(PIECES)
+  await doc.at('Some')
+  await doc.type('x')
+  const typed = await doc.text()
+  await doc.mode('Reading')
+  await doc.press(undo, undo, undo, redo)
+  expect(await doc.text()).toBe(typed)
+  expect(await doc.calls('edited')).toHaveLength(1)
+  await doc.mode('Live')
+  await doc.press('Mod+z')
+  expect(await doc.text()).toBe(PIECES)
+  // Nor does it put back what was undone.
+  await doc.mode('Reading')
+  await doc.press(redo, redo)
+  expect(await doc.text()).toBe(PIECES)
+})
+
 test('a read-only file takes no typing in any mode', async ({ doc }) => {
   await doc.open(PLAN, { readOnly: true })
   for (const mode of MODES) {
