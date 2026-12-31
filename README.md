@@ -6,10 +6,10 @@ stays plain Markdown, and only what you type changes in it.
 ![A document with a note, boxes, a table with an open cell and code](screenshot.png)
 
 It needs agentloft 0.12.0 or newer. Install it in Settings › Plugins from a git tag: the address
-`https://github.com/BronOS/agentloft-markdown` and the tag `v1.0.0`. Or in a shell:
+`https://github.com/BronOS/agentloft-markdown` and the tag `v1.1.0`. Or in a shell:
 
 ```sh
-aloft plugin install https://github.com/BronOS/agentloft-markdown v1.0.0
+aloft plugin install https://github.com/BronOS/agentloft-markdown v1.1.0
 ```
 
 ## What it does
