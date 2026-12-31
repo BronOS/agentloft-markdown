@@ -181,6 +181,9 @@ test('who writes a pipe right below a table means a row, and a fence above it ta
   await doc.open(DOC)
   await put(doc, 7)
   await doc.type('```')
+  // With the fence that ends it the table stays one, and without that one it is code.
+  expect(await doc.text()).toBe(DOC.replace('Before\n', 'Before\n```\n```'))
+  await doc.press('ArrowDown', 'End', 'Backspace', 'Backspace', 'Backspace', 'Backspace')
   expect(await doc.text()).toBe(DOC.replace('Before\n', 'Before\n```'))
 })
 

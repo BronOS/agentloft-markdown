@@ -14,6 +14,7 @@ import { formatKeys, wraps } from '../keys.js'
 import { foldKeys } from '../live/headings.js'
 import { refs } from '../live/refs.js'
 import { marked, noteMarks } from '../notes.js'
+import { pairs } from '../pairs.js'
 import { pastingIn } from '../paste.js'
 import { giveUp } from '../saving.js'
 import { heard } from '../there.js'
@@ -358,12 +359,12 @@ class Cells {
     }
     const event = trs.map((tr) => tr.annotation(Transaction.userEvent)).find(Boolean)
     const look = trs.map((tr) => tr.annotation(formatted)).find(Boolean)
-    const alone = trs.some((tr) => tr.annotation(isolateHistory) === 'full')
+    const alone = trs.map((tr) => tr.annotation(isolateHistory)).find(Boolean)
     view.dispatch({
       changes,
       selection: { anchor: from + anchor, head: from + head },
       annotations: [fromCell.of({ from, to: from + text.length }), ...(look ? [formatted.of(look)] : []),
-        ...(alone ? [isolateHistory.of('full')] : [])],
+        ...(alone ? [isolateHistory.of(alone)] : [])],
       ...(event && typed ? { userEvent: event } : {}),
     })
     if (this.now !== on) return
@@ -446,6 +447,7 @@ class Cells {
           ofMenu(this.view),
           pastingIn(this.view, () => this.now),
           wraps(() => ({ view: this.view, cell: this.now })),
+          pairs(() => ({ view: this.view, cell: this.now })),
           // The key to the table's handles.
           EditorView.contentAttributes.of({ 'aria-label': label, 'aria-keyshortcuts': mac ? 'Meta+/' : 'Control+/' }),
           Prec.highest(keymap.of(this.keys())),

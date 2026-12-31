@@ -13,6 +13,7 @@ import { folded } from './live/headings.js'
 import { placing } from './live/placed.js'
 import { refs } from './live/refs.js'
 import { notes } from './notes.js'
+import { textPairs } from './pairs.js'
 import { pasting } from './paste.js'
 import { pictures } from './pictures.js'
 import { savedPictures } from './saving.js'
@@ -70,7 +71,7 @@ const locked = ViewPlugin.define((view) => {
 /** The modes as an extension of the editor. @param {Mode} mode the first one @param {import('/sdk/1/view.js').OpenFile} file */
 export const modes = (mode, file) => [
   EditorView.lineWrapping, theFile.of(file), locked, placing, brackets, notes, folded, refs, known, pictures, pasting, savedPictures,
-  lastFormat, looks, ticks.of(!file.readOnly), box.of(only(mode)),
+  lastFormat, looks, textPairs, ticks.of(!file.readOnly), box.of(only(mode)),
 ]
 
 /**

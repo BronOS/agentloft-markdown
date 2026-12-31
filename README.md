@@ -21,6 +21,8 @@ aloft plugin install https://github.com/BronOS/agentloft-markdown v1.0.0
 - **Tables** are edited cell by cell. Drag a row or a column by its handle, or use its menu to insert, move, delete, align or line up.
   `+` adds one. A header row (`| Name | Work |`) and Enter makes a table.
 - **`/` on an empty line** opens a menu: table, lists, headings, code, quote, callout, picture, rule.
+- **Pairs:** a bracket, a quote or a backtick that you type closes by itself, or goes around what is selected; three backticks make a
+  block of code.
 - **Links** open with a click: a file in agentloft, a web address in its Browser, `#heading` scrolls. A link to a file that is not there
   looks different, and a click offers to make it.
 - **Pasting:** cells from a sheet or a page become a table, an address over selected words becomes a link, and a picture that is pasted or

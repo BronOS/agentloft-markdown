@@ -34,6 +34,8 @@ in `docs/plans/completed/`. It needs agentloft 0.12.0.
 - `view/format.js`: bold, italic, struck, code and links on what is selected, as plain functions, and `press`, which does it in an editor
   (`bar.js`: the bar, `keys.js`: the keys, both for the text and for cells). `lists.js`: items in and out, and where a list ends.
   `insert.js`: the menu of `/`.
+- `view/pairs.js`: brackets, quotes and backticks that close by themselves, and the fence below three backticks, over CodeMirror's
+  `closeBrackets` (`test/page/pairs.mjs`).
 - `view/source.js`: the little that Source draws. `brackets.js`: boxes around matching brackets, only in code.
 - `view/paste.js`: what is pasted: cells of a sheet or a page as a table, an address over words as a link, only text into a cell.
   `saving.js`: pictures that are pasted or dropped, saved by agentloft first and linked then.
