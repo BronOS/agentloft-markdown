@@ -201,12 +201,12 @@ export const isTicked = (state, box) => state.sliceDoc(box, box + 1) !== ' '
 /** The box of a task whose `- [ ]` is not shown. */
 export class Box extends WidgetType {
   /**
-   * @param {boolean} ticked @param {string} words @param {number} at @param {boolean} locked
-   * @param {(view: View, pos: number) => void} tick
+   * @param {boolean} ticked @param {string} words @param {number} at
+   * @param {((view: View, pos: number) => void) | null} tick null: nobody can tick it
    */
-  constructor(ticked, words, at, locked, tick) {
+  constructor(ticked, words, at, tick) {
     super()
-    this.is = { ticked, words, at, locked }
+    this.is = { ticked, words, at, locked: tick === null }
     this.tick = tick
   }
 
@@ -223,7 +223,7 @@ export class Box extends WidgetType {
     box.type = 'checkbox'
     // The keys stay in the text; who comes with Tab ticks with Space.
     box.addEventListener('mousedown', (e) => e.preventDefault())
-    box.addEventListener('change', () => this.tick(view, view.posAtDOM(out)))
+    box.addEventListener('change', () => this.tick?.(view, view.posAtDOM(out)))
     out.append(box)
     this.updateDOM(out)
     return out
@@ -242,7 +242,8 @@ export class Box extends WidgetType {
 
 /**
  * One line as it is drawn.
- * @param {State} state @param {Line} line @param {Touched} touched @param {(view: View, pos: number) => void} tick @returns {Drawn[]}
+ * @param {State} state @param {Line} line @param {Touched} touched @param {((view: View, pos: number) => void) | null} tick
+ * @returns {Drawn[]}
  */
 export function drawLine(state, line, touched, tick) {
   const read = readLine(state, line)
@@ -278,10 +279,10 @@ export function drawLine(state, line, touched, tick) {
     for (const m of read.marks) {
       if (on) {
         const item = m.kind === 'item' || m.kind === 'number' || m.kind === 'box'
-        hang(m.from, m.to, m.at, `${item ? 'md-item ' : ''}${m.kind === 'box' && !state.readOnly ? 'md-tick ' : ''}md-seen`)
+        hang(m.from, m.to, m.at, `${item ? 'md-item ' : ''}${m.kind === 'box' && tick !== null ? 'md-tick ' : ''}md-seen`)
       } else if (m.kind === 'box') {
         const words = state.sliceDoc(m.to, line.to)
-        out.push(Decoration.replace({ widget: new Box(isTicked(state, read.box), words, m.at, state.readOnly, tick) }).range(m.from, m.to))
+        out.push(Decoration.replace({ widget: new Box(isTicked(state, read.box), words, m.at, tick) }).range(m.from, m.to))
       } else hang(m.from, m.to, m.at, m.kind === 'number' ? 'md-item md-seen' : m.kind === 'item' ? 'md-item md-dot' : '')
     }
   }

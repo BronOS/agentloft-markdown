@@ -51,7 +51,7 @@ function open() {
   const press = () => {
     for (const b of switches) b.setAttribute('aria-pressed', String(b.dataset.to === now.mode))
   }
-  const editor = sdk.createEditor(text, { file, lineNumbers: false, extensions: [modes(now.mode), belowPanels] })
+  const editor = sdk.createEditor(text, { file, lineNumbers: false, extensions: [modes(now.mode, file.readOnly), belowPanels] })
 
   /** @param {Mode} mode */
   const show = (mode) => {

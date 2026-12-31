@@ -212,26 +212,51 @@ test('a box is ticked by the keyboard: ⌘Enter on its line, or Space on the box
   expect(await doc.text()).toBe(`${before}\n`)
 })
 
-test('no box is ticked in Reading, nor in a read-only file', async ({ doc, page }) => {
-  for (const readOnly of [false, true]) {
-    await doc.open(TASKS, { readOnly })
-    if (readOnly) {
-      await doc.at('one')
-      await expect(page.locator('.md-seen')).toHaveText('- [ ] ')
-      await page.locator('.md-seen').click()
-      await doc.press('Mod+Enter')
-      await doc.at('last')
-      for (const box of await boxes(doc).all()) await expect(box).toBeDisabled()
-    }
-    await doc.mode('Reading')
+test('a box is ticked in Reading too, by a click and by Space, and nothing else changes there', async ({ doc, page }) => {
+  await doc.open(TASKS)
+  await doc.at('last')
+  await doc.mode('Reading')
+  await page.getByRole('checkbox', { name: 'three' }).click()
+  const one = TASKS.replace('[ ] three', '[x] three')
+  expect(await doc.edited()).toBe(one)
+  await expect(page.getByRole('checkbox', { name: 'three' })).toBeChecked()
+  const box = page.getByRole('checkbox', { name: 'one' })
+  await box.focus()
+  await page.keyboard.press('Space')
+  await expect(box).toBeChecked()
+  await expect(box).toBeFocused()
+  const two = one.replace('[ ] one', '[x] one')
+  expect(await doc.edited()).toBe(two)
+  expect(await doc.caret()).toBe(TASKS.indexOf('last'))
+  // The words of a task are only read, and the keys do what they do in Reading: nothing.
+  await page.getByText('two').click()
+  await doc.type('no')
+  await doc.press('Mod+Enter', 'Mod+z', 'Backspace', 'Enter')
+  expect(await doc.text()).toBe(two)
+  expect(await doc.calls('edited')).toHaveLength(2)
+  // Each tick is a step to undo where one types.
+  await doc.mode('Live')
+  await doc.press('Mod+z')
+  expect(await doc.text()).toBe(one)
+})
+
+test('no box of a read-only file is ticked, in any mode', async ({ doc, page }) => {
+  await doc.open(TASKS, { readOnly: true })
+  await doc.at('one')
+  await expect(page.locator('.md-seen')).toHaveText('- [ ] ')
+  await page.locator('.md-seen').click()
+  await doc.press('Mod+Enter')
+  await doc.at('last')
+  for (const mode of ['Live', 'Reading']) {
+    await doc.mode(mode)
     await expect(boxes(doc)).toHaveCount(3)
     for (const box of await boxes(doc).all()) {
       await expect(box).toBeDisabled()
       await box.click({ force: true })
     }
-    expect(await doc.text()).toBe(TASKS)
-    expect(await doc.calls('edited')).toEqual([])
   }
+  expect(await doc.text()).toBe(TASKS)
+  expect(await doc.calls('edited')).toEqual([])
 })
 
 test('only what is on the screen is drawn, also after scrolling', async ({ doc, page }) => {

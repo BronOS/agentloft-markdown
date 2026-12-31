@@ -36,6 +36,8 @@ daemon built.
 - **How much to test** (the owner's rule): while working, only the tests of the code you changed; before the commit, the page tests of the
   changed behaviour once in each engine that matters; after a small correction, only what failed or what it touches. All suites once, in
   task 12.
+- Reading changes nothing but a box that the person ticks: one named exception (`ticked`) in the guard of `modes.js`. A read-only file never
+  changes.
 - Plain JavaScript, its types checked from JSDoc. No build step, no dependency, no code of others, and no extensions by other plugins.
 - `/sdk/1/editor.js` is imported as a namespace, never by a name: a name that an older agentloft lacks stops the page before it can say
   so.

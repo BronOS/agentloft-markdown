@@ -5,7 +5,7 @@ import * as sdk from '/sdk/1/editor.js'
 import { drawLine, isTicked, propertiesEnd, readLine, tickAt } from './lines.js'
 import { drawMarks } from './marks.js'
 
-const { EditorSelection, Prec, StateEffect } = sdk.state
+const { Annotation, EditorSelection, Facet, Prec, StateEffect } = sdk.state
 const { Decoration, EditorView, ViewPlugin, keymap } = sdk.view
 const { syntaxTree } = sdk.language
 const { isolateHistory } = sdk.commands
@@ -48,7 +48,7 @@ export function drawn(state, parts, shown) {
     for (let at = doc.lineAt(from).from; at <= to;) {
       const line = doc.lineAt(at)
       const raw = () => [Decoration.line({ class: 'md-raw' }).range(line.from)]
-      out.push(...attempt('a line', line.from < top ? raw : () => drawLine(state, line, touched, tick)))
+      out.push(...attempt('a line', line.from < top ? raw : () => drawLine(state, line, touched, canTick(state) ? tick : null)))
       at = line.to + 1
     }
     out.push(...drawMarks(state, from, to, touched, attempt))
@@ -56,10 +56,24 @@ export function drawn(state, parts, shown) {
   return Decoration.set(out, true)
 }
 
+/**
+ * Whether a box can be ticked, though the text may take no typing: so it is in Reading, but never in a file that is read-only.
+ * @type {import('/sdk/1/editor.js').state.Facet<boolean, boolean>}
+ */
+export const ticks = Facet.define({ combine: (all) => all[0] ?? false })
+const canTick = (/** @type {State} */ state) => !state.readOnly || state.facet(ticks)
+/** This change ticks boxes and does nothing else: the one change that Reading lets through (`modes.js`). */
+export const ticked = Annotation.define()
+
+/** @param {View} view @param {{ from: number, to: number, insert: string }[]} changes */
+function change(view, changes) {
+  view.dispatch({ changes, userEvent: 'input.tick', annotations: [isolateHistory.of('full'), ticked.of(true)] })
+}
+
 /** Ticks the box of the line at `pos`, or takes the tick away. @param {View} view @param {number} pos */
 function tick(view, pos) {
-  const changes = view.state.readOnly ? null : tickAt(view.state, pos)
-  if (changes !== null) view.dispatch({ changes, userEvent: 'input.tick', annotations: isolateHistory.of('full') })
+  const one = canTick(view.state) ? tickAt(view.state, pos) : null
+  if (one !== null) change(view, [one])
 }
 
 /** The key for it: all boxes of the selected lines are ticked, or none when all of them were. @param {View} view */
@@ -79,8 +93,7 @@ function tickLines(view) {
   const all = [...boxes]
   if (all.length === 0) return false
   const insert = all.every((b) => isTicked(state, b)) ? ' ' : 'x'
-  const changes = all.map((from) => ({ from, to: from + 1, insert }))
-  view.dispatch({ changes, userEvent: 'input.tick', annotations: isolateHistory.of('full') })
+  change(view, all.map((from) => ({ from, to: from + 1, insert })))
   return true
 }
 
