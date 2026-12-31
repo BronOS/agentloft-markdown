@@ -51,6 +51,8 @@ test('the caret, what is selected, the undo and the unsaved text stay', async ({
   const given = (await doc.calls('edited')).length
   expect(given).toBe(5)
   // One types on where one was, and undoes all of it.
+  // After a pause: what is typed within half a second is one step to undo.
+  await doc.page.waitForTimeout(600)
   await doc.type('X')
   expect(await doc.text()).toBe(typed.replace('very first', 'very Xfirst'))
   await doc.mode('Live')

@@ -4,7 +4,8 @@
 
 html, body { height: 100%; }
 #page { position: relative; height: 100%; overflow: hidden; }
-#text { height: 100%; }
+/* The room beside the words, before them for the marks that hang there. */
+#text { height: 100%; --before: 68px; --after: 40px; --size: 15px; --bar: linear-gradient(var(--al-border-strong) 0 0); }
 
 /* The switch at the top right. */
 #tools { position: absolute; z-index: 4; top: calc(var(--below, 0px) + 8px); right: 18px; display: flex; gap: 4px; align-items: center; }
@@ -14,14 +15,14 @@ html, body { height: 100%; }
 }
 .seg button[aria-pressed='true'] { background: var(--al-accent-soft); color: var(--al-accent); font-weight: 600; }
 
-/* Live and Reading: a page of prose, as wide as one reads. The room left of the words is for the marks that hang there. */
+/* Live and Reading: a page of prose, as wide as one reads. */
 #text > .cm-editor:is([data-mode='live'], [data-mode='reading']) {
   color: var(--al-fg);
   background: var(--al-bg);
   > .cm-scroller { font: 15px/1.65 var(--al-font-ui); }
   > .cm-scroller > .cm-gutters { background: var(--al-bg); }
   > .cm-scroller > .cm-content { max-width: 798px; margin: 0 auto; padding: 56px 0 40vh; caret-color: var(--al-fg); }
-  > .cm-scroller > .cm-content > .cm-line { padding: 0 40px 0 68px; }
+  > .cm-scroller > .cm-content > .cm-line { padding: 0; padding-inline: calc(var(--before) + var(--in, 0px)) var(--after); }
   > .cm-scroller > .cm-content > .cm-activeLine { background: none; }
   > .cm-scroller > .cm-cursorLayer > .cm-cursor { border-left-color: var(--al-fg); }
 }
@@ -31,7 +32,69 @@ html, body { height: 100%; }
 #text > .cm-editor[data-mode='source'] > .cm-scroller > .cm-content { padding: 48px 0 60px; }
 
 @media (max-width: 620px) {
-  #text > .cm-editor:is([data-mode='live'], [data-mode='reading']) > .cm-scroller > .cm-content > .cm-line { padding: 0 26px 0 58px; }
+  #text { --before: 58px; --after: 26px; }
+}
+
+/* The text as it is drawn (`live/`): what a line is, by its class. */
+#text > .cm-editor > .cm-scroller > .cm-content > .cm-line {
+  /* A line whose marks all hang beside it is as high as one with words. */
+  &[class*='md-'] { position: relative; box-sizing: content-box; min-height: 1lh; }
+  /* The SDK colours the source; here the look says it. */
+  &:not(.md-raw) span:not([class*='md-'], .cm-specialChar) { color: inherit; font: inherit; text-decoration: none; }
+  &.md-blank { line-height: 17px; }
+
+  &.md-heading { font-size: var(--size); font-weight: 680; line-height: 1.3; letter-spacing: -.01em; text-wrap: pretty; }
+  &.md-h1 { padding-block: 4px 6px; --size: 27px; }
+  &.md-h2 { padding-block: 16px 2px; --size: 20px; }
+  &.md-h3 { padding-block: 10px 0; --size: 16.5px; }
+  &.md-under { font: 12.5px/13px var(--al-font-mono); }
+
+  &.md-quote { color: var(--al-fg-muted); background-repeat: no-repeat; background-size: 3px 100%; }
+  &.md-done { color: var(--al-fg-muted); text-decoration: line-through; text-decoration-color: var(--al-fg-subtle); }
+  &.md-rule:not(.md-here)::after {
+    content: ''; position: absolute; top: 50%; border-top: 1px solid var(--al-border-strong);
+    inset-inline: calc(var(--before) + var(--in, 0px)) var(--after);
+  }
+  &:is(.md-rule, .md-under) .md-line { color: var(--al-fg-subtle); }
+  &:is(.md-rule, .md-under):not(.md-here) .md-line { visibility: hidden; }
+  /* Shown as it is written, in the colours of code. */
+  &.md-raw {
+    font: 12.5px/1.6 var(--al-font-mono); color: var(--al-term-fg); background-color: var(--al-term-bg); background-clip: content-box;
+  }
+
+  /* Marks at the start of a line end where its words begin, seen or not: they take no room, so the words never move. */
+  .md-hang {
+    position: absolute; inset-inline-end: calc(100% - var(--before) - var(--at)); visibility: hidden; white-space: pre;
+    color: var(--al-fg-subtle);
+  }
+  .md-seen, .md-box { visibility: visible; }
+  .md-item { padding-inline-end: 4px; }
+  .md-dot::after { content: '•'; position: absolute; inset-inline-end: 8px; visibility: visible; }
+  .md-tick { cursor: pointer; }
+  .md-box { padding-inline-end: 8px; }
+  .md-box input { display: block; margin: 5px 0 0; cursor: pointer; }
+  .md-box input:disabled { cursor: auto; opacity: 1; }
+  /* What the editor puts beside a widget is a place to break a line, before a long first word for one. */
+  .md-box + .cm-widgetBuffer, .cm-widgetBuffer:has(+ .md-box) { position: absolute; }
+  .md-tail { color: var(--al-fg-subtle); }
+
+  /* Away: no room, no place to break the line, and nothing that is read out. Still as high as the words beside it, since the editor looks
+     for the place of a click among all that is as high as the mouse. */
+  .md-off, .md-off span { font-size: 0; white-space: nowrap; visibility: hidden; }
+  .md-off { padding-block: var(--size) calc(var(--size) * .3); }
+
+  /* Inside a line. Marks there do move the words, so they are small. */
+  .md-mark {
+    color: var(--al-fg-subtle); font: 400 12.5px/1 var(--al-font-mono); letter-spacing: normal; text-decoration: none;
+  }
+  .md-bold { font-weight: 700; }
+  .md-italic { font-style: italic; }
+  .md-struck { text-decoration: line-through; }
+  .md-code { padding: 1px 4px; border-radius: 4px; font: .87em/1.4 var(--al-font-mono); background: var(--al-surface-3); }
+  .md-link {
+    color: var(--al-accent); text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 3px;
+  }
+  .md-link.md-on { text-decoration: none; }
 }
 
 /* An agentloft without what this page needs. */

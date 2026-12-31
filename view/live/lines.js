@@ -1,0 +1,293 @@
+// What a line is, and how it is drawn: headings, lists, boxes, quotes and rules. The marks at its start hang left of its words, out of the
+// flow of the text, both when they are seen and when they are not: so the words stand where they stand.
+
+import * as sdk from '/sdk/1/editor.js'
+
+const { countColumn } = sdk.state
+const { Decoration, WidgetType } = sdk.view
+const { syntaxTree } = sdk.language
+
+/** @typedef {import('/sdk/1/editor.js').state.EditorState} State */
+/** @typedef {import('/sdk/1/editor.js').state.Line} Line */
+/** @typedef {import('/sdk/1/editor.js').common.SyntaxNode} Node */
+/** @typedef {import('/sdk/1/editor.js').view.EditorView} View */
+/** @typedef {import('/sdk/1/editor.js').state.Range<import('/sdk/1/editor.js').view.Decoration>} Drawn */
+/** Whether the caret or the selection touches this part of the text. @typedef {(from: number, to: number) => boolean} Touched */
+
+/** How far a list moves its words to the right, in pixels, and a quote. */
+export const ITEM = 24
+export const QUOTE = 19
+
+/** Blocks that are not prose: their lines are shown as they are. */
+export const RAW = new Set(['FencedCode', 'CodeBlock', 'HTMLBlock', 'CommentBlock', 'ProcessingInstructionBlock', 'Table'])
+
+/**
+ * A mark at the start of a line. It ends where the words begin that stand `at` pixels from the text's edge.
+ * @typedef {object} Mark
+ * @property {'quote' | 'item' | 'number' | 'box' | 'heading' | 'space'} kind
+ * @property {number} from
+ * @property {number} to
+ * @property {number} at
+ */
+/**
+ * @typedef {object} Read
+ * @property {'text' | 'blank' | 'heading' | 'under' | 'rule' | 'raw'} kind `under` is the line of `===` below a heading
+ * @property {number} level of a heading
+ * @property {Mark[]} marks
+ * @property {number} words where they begin
+ * @property {number} indent how far right the words are, in pixels
+ * @property {number[]} bars where the lines beside a quote are, in pixels
+ * @property {number} box the place of the space or the `x` in `[ ]`, -1 without one
+ * @property {boolean} done the words are of a ticked box
+ * @property {number} tail where the marks at the end of a heading begin (`## Words ##`), or the line's end
+ * @property {number} from the lines whose marks show together: this one, or a heading of several
+ * @property {number} to
+ * @property {boolean} rtl
+ */
+
+/** Words that begin in a script written from right to left. */
+const RTL = /^\P{L}*[\p{Script=Hebrew}\p{Script=Arabic}\p{Script=Syriac}\p{Script=Thaana}\p{Script=Nko}]/u
+const LIST = /^(?:[-+*]|(\d{1,9}[.)]))([ \t]+)/
+const BOX = /^\[([ xX])\][ \t]+/
+
+/**
+ * The end of the properties at the top of a file (`---`), 0 without them. The parser takes them for a rule and a heading.
+ * @param {State} state
+ */
+export function propertiesEnd({ doc }) {
+  if (!/^---[ \t]*$/.test(doc.line(1).text) || doc.lines < 3 || !/\S/.test(doc.line(2).text)) return 0
+  for (let n = 2; n <= Math.min(doc.lines, 500); n++) {
+    const line = doc.line(n)
+    if (/^(?:---|\.\.\.)[ \t]*$/.test(line.text)) return line.to
+  }
+  return 0
+}
+
+/** A list's mark with the room after it: more than four spaces are a block of code in the item. @param {RegExpExecArray} mark */
+function lengthOf([all, , gap = '']) {
+  return gap.length > 4 ? all.length - gap.length + 1 : all.length
+}
+
+/** The column where the words of a list's item begin, on each of its lines. @param {State} state @param {Node} item */
+function columnOf(state, item) {
+  const line = state.doc.lineAt(item.from)
+  const mark = LIST.exec(line.text.slice(item.from - line.from))
+  const long = mark === null ? 0 : lengthOf(mark)
+  return countColumn(line.text, 4, item.from - line.from + long)
+}
+
+/** What a line is. @param {State} state @param {Line} line @returns {Read} */
+export function readLine(state, line) {
+  const { text } = line
+  /** @type {Read} */
+  const read = {
+    kind: /\S/.test(text) ? 'text' : 'blank', level: 0, marks: [], words: line.from, indent: 0, bars: [], box: -1, done: false,
+    tail: line.to, from: line.from, to: line.to, rtl: false,
+  }
+  // The quotes and the items that this line is in, from the outside in, and what it is in there.
+  /** @type {Node[]} */
+  const inside = []
+  /** @type {Node | null} */
+  let block = null
+  syntaxTree(state).iterate({
+    from: line.from,
+    to: line.to,
+    enter(n) {
+      if (n.name === 'Blockquote' || n.name === 'ListItem') inside.push(n.node)
+      else if (RAW.has(n.name) || n.name === 'HorizontalRule' || /^(?:ATX|Setext)Heading/.test(n.name)) block = n.node
+      else if (n.name === 'Task') read.done = /[xX]/.test(state.sliceDoc(n.from + 1, n.from + 2))
+      else return true
+      return block === null
+    },
+  })
+  const of = /** @type {Node | null} */ (block)
+  const raw = of !== null && RAW.has(of.name)
+  if (read.kind === 'blank' && !raw) return read
+
+  let at = 0
+  const space = () => /** @type {RegExpExecArray} */ (/^[ \t]*/.exec(text.slice(at)))[0].length
+  for (const n of inside) {
+    const start = at
+    if (n.name === 'Blockquote') {
+      read.bars.push(read.indent)
+      // A line may go on with a quote without its mark.
+      if (text[at + space()] === '>') {
+        at += space() + 1
+        if (/[ \t]/.test(text[at] ?? '')) at++
+        read.marks.push({ kind: 'quote', from: line.from + start, to: line.from + at, at: read.indent })
+      }
+      read.indent += QUOTE
+      continue
+    }
+    if (n.from < line.from) {
+      read.indent += ITEM
+      continue
+    }
+    at = n.from - line.from
+    const mark = LIST.exec(text.slice(at))
+    // A `-` alone is not a list yet: the word after it may make it one.
+    if (mark === null) {
+      at = start
+      break
+    }
+    read.indent += ITEM
+    at += lengthOf(mark)
+    const box = raw ? null : BOX.exec(text.slice(at))
+    if (box !== null) {
+      read.box = line.from + at + 1
+      at += box[0].length
+    }
+    const kind = box !== null ? 'box' : mark[1] !== undefined ? 'number' : 'item'
+    read.marks.push({ kind, from: line.from + start, to: line.from + at, at: read.indent })
+  }
+  // The room at the start of a line that goes on with an item. Of a block of code only the item's part of it.
+  const item = inside.findLast((n) => n.name === 'ListItem' && n.from < line.from)
+  if (inside.length > 0 && space() > 0) {
+    const start = at
+    const end = at + space()
+    const upTo = raw ? (item === undefined ? 0 : columnOf(state, item)) : Infinity
+    while (at < end && countColumn(text, 4, at + 1) <= upTo) at++
+    if (at > start) read.marks.push({ kind: 'space', from: line.from + start, to: line.from + at, at: read.indent })
+  }
+  if (of !== null) asBlock(state, line, of, read, at)
+  const last = read.marks.at(-1)
+  if (last !== undefined) read.words = last.to
+  if (read.kind !== 'raw') read.rtl = RTL.test(state.sliceDoc(read.words, line.to))
+  return read
+}
+
+/**
+ * A line of a heading, a rule or a raw block.
+ * @param {State} state @param {Line} line @param {Node} block @param {Read} read @param {number} at
+ */
+function asBlock(state, line, block, read, at) {
+  const { text } = line
+  if (RAW.has(block.name)) read.kind = 'raw'
+  else if (block.name === 'HorizontalRule') read.kind = 'rule'
+  else if (block.name.startsWith('ATX')) {
+    const mark = /^[ \t]*(#{1,6})[ \t]+/.exec(text.slice(at))
+    // `##` alone is no heading yet.
+    if (mark === null) return
+    read.kind = 'heading'
+    read.level = /** @type {string} */ (mark[1]).length
+    const to = line.from + at + mark[0].length
+    read.marks.push({ kind: 'heading', from: line.from + at, to, at: read.indent })
+    const end = block.lastChild
+    if (end !== null && end.name === 'HeaderMark' && end.from > to) {
+      read.tail = to + state.sliceDoc(to, end.from).trimEnd().length
+    }
+  } else {
+    const mark = block.lastChild
+    // One `-` below a line is mostly the list that somebody begins to write.
+    if (mark === null || mark.to - mark.from < 3) return
+    read.level = block.name.endsWith('1') ? 1 : 2
+    read.kind = mark.from >= line.from && mark.from <= line.to ? 'under' : 'heading'
+    read.from = Math.min(block.from, read.from)
+    read.to = Math.max(block.to, read.to)
+  }
+}
+
+/**
+ * The change that ticks the box of the line at `pos`, or takes the tick away; null when there is none.
+ * @param {State} state @param {number} pos
+ */
+export function tickAt(state, pos) {
+  const { box } = readLine(state, state.doc.lineAt(pos))
+  return box < 0 ? null : { from: box, to: box + 1, insert: isTicked(state, box) ? ' ' : 'x' }
+}
+/** @param {State} state @param {number} box */
+export const isTicked = (state, box) => state.sliceDoc(box, box + 1) !== ' '
+
+/** The box of a task whose `- [ ]` is not shown. */
+export class Box extends WidgetType {
+  /**
+   * @param {boolean} ticked @param {string} words @param {number} at @param {boolean} locked
+   * @param {(view: View, pos: number) => void} tick
+   */
+  constructor(ticked, words, at, locked, tick) {
+    super()
+    this.is = { ticked, words, at, locked }
+    this.tick = tick
+  }
+
+  /** @param {Box} other @override */
+  eq(other) {
+    const [a, b] = [this.is, other.is]
+    return a.ticked === b.ticked && a.words === b.words && a.at === b.at && a.locked === b.locked
+  }
+
+  /** @param {View} view @override */
+  toDOM(view) {
+    const [out, box] = [document.createElement('span'), document.createElement('input')]
+    out.className = 'md-hang md-box'
+    box.type = 'checkbox'
+    // The keys stay in the text; who comes with Tab ticks with Space.
+    box.addEventListener('mousedown', (e) => e.preventDefault())
+    box.addEventListener('change', () => this.tick(view, view.posAtDOM(out)))
+    out.append(box)
+    this.updateDOM(out)
+    return out
+  }
+
+  /** The same element stays, so the keys stay on a box that was ticked with them. @param {HTMLElement} out @override */
+  updateDOM(out) {
+    const box = /** @type {HTMLInputElement} */ (out.firstChild)
+    out.style.setProperty('--at', `${this.is.at}px`)
+    box.checked = this.is.ticked
+    box.disabled = this.is.locked
+    box.setAttribute('aria-label', this.is.words || 'To do')
+    return true
+  }
+}
+
+/**
+ * One line as it is drawn.
+ * @param {State} state @param {Line} line @param {Touched} touched @param {(view: View, pos: number) => void} tick @returns {Drawn[]}
+ */
+export function drawLine(state, line, touched, tick) {
+  const read = readLine(state, line)
+  const on = touched(read.from, read.to)
+  const { kind, indent } = read
+  /** @type {Drawn[]} */
+  const out = []
+  const names = [`md-${kind}`]
+  if (kind === 'heading') names.push(`md-h${Math.min(read.level, 4)}`)
+  if (read.bars.length > 0) names.push('md-quote')
+  if (read.done && kind === 'text') names.push('md-done')
+  if (on) names.push('md-here')
+  const side = read.rtl ? 'right' : 'left'
+  const style = [
+    indent > 0 ? `--in: ${indent}px` : '',
+    read.bars.length > 0 ? `background-image: ${read.bars.map(() => 'var(--bar)').join(', ')}` : '',
+    read.bars.length > 0 ? `background-position: ${read.bars.map((x) => `${side} calc(var(--before) + ${x}px) top 0`).join(', ')}` : '',
+  ].filter(Boolean).join('; ')
+  out.push(Decoration.line({
+    class: names.join(' '),
+    attributes: { ...(style ? { style } : {}), ...(read.rtl ? { dir: 'rtl' } : {}) },
+  }).range(line.from))
+
+  /** @param {number} from @param {number} to @param {number} at @param {string} name */
+  const hang = (from, to, at, name) => {
+    out.push(Decoration.mark({ class: `md-hang ${name}`, attributes: { style: `--at: ${at}px` } }).range(from, to))
+  }
+  const [first] = read.marks
+  if (on && first !== undefined && read.marks.at(-1)?.kind === 'heading') {
+    // `> ## ` and `- ## ` hang in one piece: a heading's mark has no room of its own in there.
+    hang(first.from, read.words, first.at, first.kind === 'quote' || first.kind === 'heading' ? 'md-seen' : 'md-item md-seen')
+  } else {
+    for (const m of read.marks) {
+      if (on) {
+        const item = m.kind === 'item' || m.kind === 'number' || m.kind === 'box'
+        hang(m.from, m.to, m.at, `${item ? 'md-item ' : ''}${m.kind === 'box' && !state.readOnly ? 'md-tick ' : ''}md-seen`)
+      } else if (m.kind === 'box') {
+        const words = state.sliceDoc(m.to, line.to)
+        out.push(Decoration.replace({ widget: new Box(isTicked(state, read.box), words, m.at, state.readOnly, tick) }).range(m.from, m.to))
+      } else hang(m.from, m.to, m.at, m.kind === 'number' ? 'md-item md-seen' : m.kind === 'item' ? 'md-item md-dot' : '')
+    }
+  }
+  if (read.tail < line.to) out.push(Decoration.mark({ class: on ? 'md-tail' : 'md-off' }).range(read.tail, line.to))
+  if ((kind === 'rule' || kind === 'under') && read.words < line.to) {
+    out.push(Decoration.mark({ class: 'md-line' }).range(read.words, line.to))
+  }
+  return out
+}

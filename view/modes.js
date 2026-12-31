@@ -3,6 +3,7 @@
 
 // The whole module, and never a part of it by its name: a name that an older agentloft does not have would stop the page from loading.
 import * as sdk from '/sdk/1/editor.js'
+import { drawnText } from './live/draw.js'
 
 const { Compartment, EditorState, Facet, Prec, Transaction } = sdk.state
 const { EditorView, ViewPlugin, highlightActiveLineGutter, lineNumbers } = sdk.view
@@ -24,8 +25,8 @@ function only(mode) {
   // Last of all extensions, so the numbers stand where the SDK's own do: between the notes' numbers and the text.
   if (mode === 'source') return [...all, Prec.lowest([lineNumbers(), highlightActiveLineGutter()])]
   // Of a file that can be changed only Reading says that it cannot; of any other the SDK's editor does it in each mode.
-  if (mode === 'reading') return [...all, EditorState.readOnly.of(true), EditorView.editable.of(false)]
-  return all
+  if (mode === 'reading') return [...all, drawnText, EditorState.readOnly.of(true), EditorView.editable.of(false)]
+  return [...all, drawnText]
 }
 
 /**

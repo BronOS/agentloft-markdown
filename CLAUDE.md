@@ -10,6 +10,9 @@ in `docs/plans/`. It needs agentloft 0.12.0.
 - `view/`: the page, all of the plugin. `doc.html`, `doc.css` and `doc.js` put it together: the SDK's editor with our extensions.
   `modes.js` has the modes: one compartment, `modeOf(state)` for what draws. How a mode looks is in `doc.css`, by `data-mode` on the
   editor.
+- `view/live/`: what is drawn in Live and Reading. `draw.js` is the editor's plugin: what is on the screen, where marks show, the
+  mouse held, ticking. `lines.js` reads a line (heading, list, box, quote, rule) and hangs its marks beside the words; `marks.js` has the pieces inside
+  a line. Hidden marks stay in the page (`md-off`, `md-hang`), so that the words neither move nor part.
 - `backend/main.ts`: nothing to do; a plugin must have one.
 - `test/*.test.mjs`: plain functions, in Node (`testkit/node.mjs` lets a module of `view/` that imports the SDK's editor run there, and
   `stateOf` gives a parsed document). `test/page/`: the page by itself. `test/bytes/`: the "no byte changes" run.

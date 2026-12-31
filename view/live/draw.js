@@ -1,0 +1,199 @@
+// Draws the text in Live and Reading: decorations over what is on the screen, and nothing else. The text itself never changes here, but for
+// a box that the person ticks.
+
+import * as sdk from '/sdk/1/editor.js'
+import { drawLine, isTicked, propertiesEnd, readLine, tickAt } from './lines.js'
+import { drawMarks } from './marks.js'
+
+const { EditorSelection, Prec, StateEffect } = sdk.state
+const { Decoration, EditorView, ViewPlugin, keymap } = sdk.view
+const { syntaxTree } = sdk.language
+const { isolateHistory } = sdk.commands
+
+/** @typedef {import('./lines.js').State} State */
+/** @typedef {import('./lines.js').View} View */
+/** @typedef {import('./lines.js').Drawn} Drawn */
+/** @typedef {{ from: number, to: number }} Part */
+
+/** The marks that show may be others now, though neither the text nor the selection changed. */
+const again = StateEffect.define()
+
+/** What fails is told once, not at each key. @type {Set<string>} */
+const told = new Set()
+/**
+ * One piece at a time: what cannot be drawn shows as it is written, and the rest goes on.
+ * @param {string} what @param {() => Drawn[]} draw
+ */
+export function attempt(what, draw) {
+  try {
+    return draw()
+  } catch (e) {
+    if (!told.has(what)) console.error(`Markdown: ${what} is shown as it is written`, e)
+    told.add(what)
+    return []
+  }
+}
+
+/**
+ * All that is drawn in these parts of the text, with the marks shown at `shown`.
+ * @param {State} state @param {readonly Part[]} parts @param {readonly Part[]} shown
+ */
+export function drawn(state, parts, shown) {
+  const { doc } = state
+  const touched = (/** @type {number} */ from, /** @type {number} */ to) => shown.some((r) => r.from <= to && r.to >= from)
+  const top = propertiesEnd(state)
+  /** @type {Drawn[]} */
+  const out = []
+  for (const { from, to } of parts) {
+    for (let at = doc.lineAt(from).from; at <= to;) {
+      const line = doc.lineAt(at)
+      const raw = () => [Decoration.line({ class: 'md-raw' }).range(line.from)]
+      out.push(...attempt('a line', line.from < top ? raw : () => drawLine(state, line, touched, tick)))
+      at = line.to + 1
+    }
+    out.push(...drawMarks(state, from, to, touched, attempt))
+  }
+  return Decoration.set(out, true)
+}
+
+/** Ticks the box of the line at `pos`, or takes the tick away. @param {View} view @param {number} pos */
+function tick(view, pos) {
+  const changes = view.state.readOnly ? null : tickAt(view.state, pos)
+  if (changes !== null) view.dispatch({ changes, userEvent: 'input.tick', annotations: isolateHistory.of('full') })
+}
+
+/** The key for it: all boxes of the selected lines are ticked, or none when all of them were. @param {View} view */
+function tickLines(view) {
+  const { state } = view
+  if (state.readOnly) return false
+  /** @type {Set<number>} */
+  const boxes = new Set()
+  for (const { from, to } of state.selection.ranges) {
+    for (let at = from; at <= to;) {
+      const line = state.doc.lineAt(at)
+      const { box } = readLine(state, line)
+      if (box >= 0) boxes.add(box)
+      at = line.to + 1
+    }
+  }
+  const all = [...boxes]
+  if (all.length === 0) return false
+  const insert = all.every((b) => isTicked(state, b)) ? ' ' : 'x'
+  const changes = all.map((from) => ({ from, to: from + 1, insert }))
+  view.dispatch({ changes, userEvent: 'input.tick', annotations: isolateHistory.of('full') })
+  return true
+}
+
+const drawing = ViewPlugin.fromClass(class {
+  /** @param {View} view */
+  constructor(view) {
+    this.view = view
+    this.ends = new AbortController()
+    /** The mouse button is down: what shows stays as it is, so that nothing moves away under the mouse. */
+    this.held = false
+    this.focused = this.hasKeys()
+    /** Where marks show. */
+    this.shown = this.where()
+    this.decorations = drawn(view.state, view.visibleRanges, this.shown)
+
+    const { signal } = this.ends
+    const press = (/** @type {MouseEvent} */ e) => {
+      if (e.button === 0) this.held = true
+    }
+    const release = () => {
+      if (!this.held) return
+      this.held = false
+      view.dispatch({ effects: again.of(null) })
+    }
+    // Before the editor hears of it, since a press gives it the keys; and after it, on the window, for its last word on the selection.
+    view.scrollDOM.addEventListener('mousedown', press, { capture: true, signal })
+    for (const end of ['mouseup', 'dragend', 'blur']) addEventListener(end, release, { signal })
+    // Released outside of the window.
+    addEventListener('mousemove', (e) => e.buttons === 0 && release(), { signal })
+
+    // Not at once: the keys also move while the editor is in the middle of an update.
+    const keys = () => queueMicrotask(() => {
+      if (signal.aborted || this.focused === this.hasKeys()) return
+      this.focused = !this.focused
+      view.dispatch({ effects: again.of(null) })
+    })
+    for (const e of ['focusin', 'focusout']) view.dom.addEventListener(e, keys, { signal })
+    for (const e of ['focus', 'blur']) addEventListener(e, keys, { signal })
+  }
+
+  /** The keys are in the text, or beside it in the find bar, whose hit may lie in a mark. */
+  hasKeys() {
+    return document.hasFocus() && this.view.dom.contains(document.activeElement)
+  }
+
+  /** @returns {readonly Part[]} */
+  where() {
+    const { state } = this.view
+    return this.focused && state.facet(EditorView.editable) ? state.selection.ranges.map(({ from, to }) => ({ from, to })) : []
+  }
+
+  /** @param {import('/sdk/1/editor.js').view.ViewUpdate} u */
+  update(u) {
+    const other = u.docChanged || u.selectionSet || u.transactions.some((tr) => tr.reconfigured || tr.effects.some((e) => e.is(again)))
+    if (!other && !u.viewportChanged && syntaxTree(u.startState) === syntaxTree(u.state)) return
+    if (!this.held) this.shown = this.where()
+    else if (u.docChanged) {
+      this.shown = this.shown.map(({ from, to }) => ({ from: u.changes.mapPos(from, -1), to: u.changes.mapPos(to, 1) }))
+    }
+    this.decorations = drawn(u.state, u.view.visibleRanges, this.shown)
+  }
+
+  destroy() {
+    this.ends.abort()
+  }
+}, {
+  decorations: (p) => p.decorations,
+  eventHandlers: {
+    // `- [ ]` stands for its box: a press there is the box's, and leaves the caret where it is.
+    mousedown: (e) => {
+      if (e.button !== 0 || e.shiftKey || !onTick(e)) return false
+      e.preventDefault()
+      return true
+    },
+    click: (e, view) => {
+      const mark = onTick(e)
+      if (e.button !== 0 || e.shiftKey || !mark) return false
+      tick(view, view.posAtDOM(mark))
+      return true
+    },
+  },
+})
+const onTick = (/** @type {Event} */ e) => (e.target instanceof Element ? e.target.closest('.md-tick') : null)
+
+/**
+ * The second press of a double click selects the word of the first: the marks that came in between may have moved it from under the mouse.
+ */
+const wordOfFirst = EditorView.mouseSelectionStyle.of((view, press) => {
+  if (press.button !== 0 || press.detail !== 2 || press.shiftKey || press.altKey || press.metaKey || press.ctrlKey) return null
+  const { main } = view.state.selection
+  let word = main.empty ? view.state.wordAt(main.head) : null
+  // Between words, or a sign: the editor knows what to take.
+  if (word === null) return null
+  return {
+    get(now) {
+      if (word === null) return view.state.selection
+      const moved = Math.abs(now.clientX - press.clientX) + Math.abs(now.clientY - press.clientY)
+      if (moved < 4) return EditorSelection.single(word.from, word.to)
+      const pos = view.posAtCoords({ x: now.clientX, y: now.clientY }, false)
+      const to = view.state.wordAt(pos) ?? EditorSelection.cursor(pos)
+      return EditorSelection.single(to.from < word.from ? word.to : word.from, to.from < word.from ? to.from : Math.max(to.to, word.to))
+    },
+    update(u) {
+      if (u.docChanged && word !== null) word = EditorSelection.range(u.changes.mapPos(word.from), u.changes.mapPos(word.to))
+    },
+  }
+})
+
+/** The drawing, as an extension. */
+export const drawnText = [
+  // Last of all, so around the colours of the SDK and not cut up by them: one mark is one element.
+  Prec.lowest(drawing),
+  wordOfFirst,
+  EditorView.perLineTextDirection.of(true),
+  keymap.of([{ key: 'Mod-Enter', run: tickLines }]),
+]
