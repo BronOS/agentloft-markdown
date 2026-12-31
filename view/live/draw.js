@@ -8,6 +8,9 @@ import { drawLine, isTicked, propertiesEnd, readLine, tickAt } from './lines.js'
 import { atEdges } from './edges.js'
 import { drawMarks } from './marks.js'
 import { still } from './still.js'
+import { following } from '../follow.js'
+import { arrows } from '../pictures.js'
+import { asking, heard } from '../there.js'
 
 const { Annotation, EditorSelection, Facet, Prec, StateEffect } = sdk.state
 const { Decoration, EditorView, ViewPlugin, keymap } = sdk.view
@@ -161,7 +164,8 @@ const drawing = ViewPlugin.fromClass(class {
 
   /** @param {import('/sdk/1/editor.js').view.ViewUpdate} u */
   update(u) {
-    const other = u.docChanged || u.selectionSet || u.transactions.some((tr) => tr.reconfigured || tr.effects.some((e) => e.is(again)))
+    const other = u.docChanged || u.selectionSet
+      || u.transactions.some((tr) => tr.reconfigured || tr.effects.some((e) => e.is(again) || e.is(heard)))
     if (!other && !u.viewportChanged && syntaxTree(u.startState) === syntaxTree(u.state)) return
     if (!this.held) this.shown = this.where()
     else if (u.docChanged) {
@@ -197,6 +201,8 @@ const onTick = (/** @type {Event} */ e) => (e.target instanceof Element ? e.targ
  */
 const wordOfFirst = EditorView.mouseSelectionStyle.of((view, press) => {
   if (press.button !== 0 || press.detail !== 2 || press.shiftKey || press.altKey || press.metaKey || press.ctrlKey) return null
+  // The first press on a link leaves the caret where it was.
+  if (press.target instanceof Element && press.target.closest('.md-link:not(.md-on)')) return null
   const { main } = view.state.selection
   let word = main.empty ? view.state.wordAt(main.head) : null
   // Between words, or a sign: the editor knows what to take.
@@ -217,8 +223,9 @@ const wordOfFirst = EditorView.mouseSelectionStyle.of((view, press) => {
 })
 
 /**
- * What is typed over a selection, or beside the `…` of a folded part, goes straight into the text. The browser's own way is to change the page, which is then read: and there the
- * marks that hang beside a line, and what stands for a folded part, are elements that it takes for lines or for letters.
+ * What is typed over a selection, or beside the `…` of a folded part, goes straight into the text. The browser's own way is to change the
+ * page, which is then read: and there the marks that hang beside a line, and what stands for a folded part, are elements that it takes for
+ * lines or for letters.
  */
 const typedOver = EditorView.domEventHandlers({
   beforeinput(e, view) {
@@ -238,6 +245,10 @@ const typedOver = EditorView.domEventHandlers({
 export const drawnText = [
   // Last of all, so around the colours of the SDK and not cut up by them: one mark is one element.
   Prec.lowest(drawing),
+  // Before the double click, which is about words.
+  following,
+  asking,
+  arrows,
   wordOfFirst,
   typedOver,
   atEdges,

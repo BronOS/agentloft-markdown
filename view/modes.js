@@ -5,6 +5,9 @@
 import * as sdk from '/sdk/1/editor.js'
 import { drawnText, ticked, ticks } from './live/draw.js'
 import { folded } from './live/headings.js'
+import { refs } from './live/refs.js'
+import { pictures } from './pictures.js'
+import { known, theFile } from './there.js'
 
 const { Compartment, EditorState, Facet, Prec, Transaction } = sdk.state
 const { EditorView, ViewPlugin, highlightActiveLineGutter, lineNumbers } = sdk.view
@@ -52,8 +55,10 @@ const locked = ViewPlugin.define((view) => {
   return {}
 })
 
-/** The modes as an extension of the editor. @param {Mode} mode the first one @param {boolean} readOnly of the file itself */
-export const modes = (mode, readOnly) => [EditorView.lineWrapping, locked, folded, ticks.of(!readOnly), box.of(only(mode))]
+/** The modes as an extension of the editor. @param {Mode} mode the first one @param {import('/sdk/1/view.js').OpenFile} file */
+export const modes = (mode, file) => [
+  EditorView.lineWrapping, theFile.of(file), locked, folded, refs, known, pictures, ticks.of(!file.readOnly), box.of(only(mode)),
+]
 
 /**
  * Shows the text as `mode`. The line of the caret stays where it is on the screen, and when the caret is not in sight, the first one there.

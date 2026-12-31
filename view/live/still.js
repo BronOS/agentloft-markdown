@@ -43,3 +43,26 @@ export const still = ViewPlugin.define((view) => {
     },
   }
 })
+
+/**
+ * Does something that makes a line higher or lower, and what one looks at stays: the caret's line, or the first one on the screen that is
+ * there from its top on.
+ * @param {import('./lines.js').View} view @param {() => void} change
+ */
+export function inPlace(view, change) {
+  const { top, bottom } = view.scrollDOM.getBoundingClientRect()
+  const topOf = (/** @type {number} */ pos) => {
+    const at = view.coordsAtPos(pos)
+    return at !== null && at.top >= top && at.top < bottom ? at.top : null
+  }
+  let pos = view.state.selection.main.head
+  let y = view.hasFocus ? topOf(pos) : null
+  for (let line = view.contentDOM.firstElementChild; line !== null && y === null; line = line.nextElementSibling) {
+    if (!line.classList.contains('cm-line') || line.getBoundingClientRect().top < top - 1) continue
+    pos = view.posAtDOM(line)
+    y = topOf(pos)
+    if (y === null) break
+  }
+  change()
+  view.dispatch(y === null ? {} : { effects: EditorView.scrollIntoView(pos, { y: 'start', yMargin: y - top }) })
+}

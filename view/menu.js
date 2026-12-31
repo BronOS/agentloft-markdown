@@ -1,0 +1,102 @@
+// What all menus of the page have: the keys, the mouse, Esc, and one that comes up beside a word of the text.
+
+import { view as page } from '/sdk/1/view.js'
+
+/** @param {HTMLElement} menu */
+export const isOpen = (menu) => menu.matches(':popover-open')
+
+/** Makes a menu of an element with the attribute `popover`. @param {HTMLElement} menu @returns {() => HTMLElement[]} its items */
+export function asMenu(menu) {
+  const items = () => /** @type {HTMLElement[]} */ ([...menu.children].filter((e) => e.role === 'menuitem'))
+  menu.addEventListener('keydown', (e) => {
+    if (e.key === 'Tab') return menu.hidePopover()
+    if (e.metaKey || e.ctrlKey || e.altKey) return
+    const all = items()
+    const now = all.findIndex((i) => i === document.activeElement)
+    const to = { ArrowDown: (now + 1) % all.length, ArrowUp: (now > 0 ? now : all.length) - 1, Home: 0, End: all.length - 1 }[e.key]
+    if (to === undefined) return
+    e.preventDefault()
+    all[to]?.focus()
+  })
+  // The one under the mouse is the one with the keys.
+  menu.addEventListener('pointermove', (e) => {
+    const item = e.target instanceof Element ? e.target.closest('.al-mi') : null
+    if (item instanceof HTMLElement && item !== document.activeElement) item.focus({ preventScroll: true })
+  })
+  // Else the key would close the overlay that the file is in.
+  const esc = page.onEscape(() => {
+    if (!menu.isConnected) esc.dispose()
+    if (!menu.isConnected || !isOpen(menu)) return false
+    menu.hidePopover()
+    return true
+  })
+  return items
+}
+
+const PATHS = {
+  file: 'M7 4h7l4 4v12H7zM14 4v4h4',
+  fileplus: 'M12 20H7V4h7l4 4v4M14 4v4h4M17 15v6M14 18h6',
+  pen: 'M4 20l4-1 11-11-3-3L5 16zM14 6l3 3',
+  globe: 'M12 3a9 9 0 100 18 9 9 0 000-18zM3 12h18M12 3c3 3 3 15 0 18M12 3c-3 3-3 15 0 18',
+}
+/** agentloft's own pictures, drawn as there. @param {keyof typeof PATHS} name */
+export function icon(name) {
+  const SVG = 'http://www.w3.org/2000/svg'
+  const [svg, path] = [document.createElementNS(SVG, 'svg'), document.createElementNS(SVG, 'path')]
+  svg.setAttribute('class', 'al-i')
+  svg.setAttribute('viewBox', '0 0 24 24')
+  svg.setAttribute('aria-hidden', 'true')
+  path.setAttribute('d', PATHS[name])
+  svg.append(path)
+  return svg
+}
+
+/** Of the last one: a second click takes its place. @type {HTMLElement | null} */
+let last = null
+
+/**
+ * A small menu below a word of the text; without items it only says something.
+ * @param {{ left: number, bottom: number }} spot @param {string} words what it is about @param {boolean} seen the words are shown too
+ * @param {{ icon: keyof typeof PATHS, words: string, press: () => void }[]} items
+ */
+export function pop(spot, words, seen, items) {
+  last?.remove()
+  const menu = last = document.createElement('div')
+  menu.className = 'al-menu md-pop'
+  menu.popover = 'auto'
+  menu.tabIndex = -1
+  menu.setAttribute('role', items.length > 0 ? 'menu' : 'status')
+  if (items.length > 0) menu.setAttribute('aria-label', words)
+  if (seen) {
+    const line = document.createElement('p')
+    line.textContent = words
+    menu.append(line)
+  }
+  for (const { icon: name, words: label, press } of items) {
+    const [item, text] = [document.createElement('button'), document.createElement('span')]
+    item.type = 'button'
+    item.className = 'al-mi'
+    item.setAttribute('role', 'menuitem')
+    item.tabIndex = -1
+    text.className = 'al-lbl'
+    text.textContent = item.title = label
+    item.append(icon(name), text)
+    item.addEventListener('click', () => {
+      menu.hidePopover()
+      press()
+    })
+    menu.append(item)
+  }
+  const all = asMenu(menu)
+  menu.addEventListener('toggle', (e) => e.newState === 'closed' && menu.remove())
+  document.getElementById('page')?.append(menu)
+  menu.showPopover()
+  /** @param {number} at @param {number} size @param {number} room */
+  const inside = (at, size, room) => Math.max(8, Math.min(at, room - size - 8))
+  menu.style.left = `${inside(spot.left, menu.offsetWidth, innerWidth)}px`
+  menu.style.top = `${inside(spot.bottom + 6, menu.offsetHeight, innerHeight)}px`
+  all()[0]?.focus()
+}
+
+/** What a click opened stands beside its word no longer. */
+export const unpop = () => last?.isConnected && isOpen(last) && last.hidePopover()

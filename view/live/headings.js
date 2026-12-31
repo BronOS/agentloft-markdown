@@ -173,6 +173,16 @@ export const isAway = (state, from) => state.field(folded, false)?.parts.some((p
 /** The `…` of a folded part is right after `pos`. @param {State} state @param {number} pos */
 export const besideFold = (state, pos) => state.field(folded, false)?.parts.some((p) => p.from === pos) ?? false
 
+/** Where a heading that one goes to comes to stand, from the top: below the switch, which lies over the text. */
+export const TOP = 46
+
+/** Goes to a heading, also in a folded part, which is shown. The keys come along. @param {View} view @param {Heading} heading */
+export function goTo(view, heading) {
+  view.focus()
+  const effects = EditorView.scrollIntoView(heading.words, { y: 'start', yMargin: TOP })
+  view.dispatch({ selection: { anchor: heading.words }, effects })
+}
+
 /** @param {View} view @param {number} at the start of the heading's line @param {boolean} on */
 export function fold(view, at, on) {
   // A part ends where the next heading begins, which may not be read yet.
@@ -297,9 +307,9 @@ const over = (way, select) => (/** @type {View} */ view) => {
 }
 
 /**
- * What deletes to the end of a line, or all of it, means what one sees of the line: a folded part goes only when it is selected. When nothing
- * else would be deleted the part is shown. Typing is watched as well: Safari may take the `…` for a letter of the line, and give the
- * line with that sign in place of all that is hidden.
+ * What deletes to the end of a line, or all of it, means what one sees of the line: a folded part goes only when it is selected. When
+ * nothing else would be deleted the part is shown. Typing is watched as well: Safari may take the `…` for a letter of the line, and give
+ * the line with that sign in place of all that is hidden.
  */
 const spared = EditorState.transactionFilter.of((tr) => {
   if (!tr.docChanged || !(tr.isUserEvent('delete') || tr.isUserEvent('input'))) return tr

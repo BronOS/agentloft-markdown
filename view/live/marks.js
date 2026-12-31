@@ -1,11 +1,15 @@
-// What is drawn inside a line: bold, italic, strikethrough, code and links. Their marks are away until the caret or the selection touches
-// the piece.
+// What is drawn inside a line: bold, italic, strikethrough, code, links and pictures. Their marks are away until the caret or the
+// selection touches the piece.
 
 import * as sdk from '/sdk/1/editor.js'
 import { RAW } from './blocks.js'
 import { propertiesEnd } from './lines.js'
+import { addressOf } from './refs.js'
+import { meaningOf, says } from '../links.js'
+import { Picture } from '../pictures.js'
+import { isGone } from '../there.js'
 
-const { Decoration } = sdk.view
+const { Decoration, EditorView } = sdk.view
 const { syntaxTree } = sdk.language
 
 /** @typedef {import('./lines.js').State} State */
@@ -14,7 +18,13 @@ const { syntaxTree } = sdk.language
 /** @typedef {import('./lines.js').Touched} Touched */
 /**
  * How a piece looks: the part that `name` is for, and the marks, which are hidden.
- * @typedef {{ name: string, from: number, to: number, marks: [number, number][] }} Piece
+ * @typedef {object} Piece
+ * @property {string} name
+ * @property {number} from
+ * @property {number} to
+ * @property {[number, number][]} marks
+ * @property {Record<string, string>} [attributes]
+ * @property {Picture} [picture] stands after the piece
  */
 /**
  * What draws a piece, by its name in the parser's tree. Null: it stays as it is written.
@@ -25,12 +35,32 @@ const { syntaxTree } = sdk.language
 const between = (name) => ({ firstChild: a, lastChild: b, from, to }) =>
   a === null || b === null || a.to >= b.from ? null : { name, from: a.to, to: b.from, marks: [[from, a.to], [b.from, to]] }
 
+/** Where a link goes; null when it goes nowhere, and then it stays as it is written. @param {State} state @param {Node} node */
+function goes(state, node) {
+  const address = addressOf(state, node)
+  const to = address && meaningOf(address.text, address.bare)
+  if (!to) return null
+  const gone = isGone(state, to)
+  return {
+    name: gone ? 'md-link md-gone' : 'md-link',
+    // The real address, whatever the words say. Tab stops at a link where there is no caret to go there with.
+    attributes: { title: says(to, gone), role: 'link', ...(state.facet(EditorView.editable) ? {} : { tabindex: '0' }) },
+  }
+}
+
+/** What stands before the words of a line. */
+const START = /^(?:[ \t>]|[-+*][ \t]|\d{1,9}[.)][ \t]|\[[ xX]\][ \t])*$/
+/** This part is all that its line says. @param {State} state @param {{ from: number, to: number }} part */
+function isAlone({ doc }, { from, to }) {
+  const line = doc.lineAt(from)
+  return START.test(line.text.slice(0, from - line.from)) && !/\S/.test(line.text.slice(to - line.from))
+}
+
 /** @type {Pieces} */
 const PIECES = {
   StrongEmphasis: between('md-bold'),
   Emphasis: between('md-italic'),
   Strikethrough: between('md-struck'),
-  Autolink: between('md-link'),
   InlineCode({ firstChild: a, lastChild: b, from, to }, state) {
     if (a === null || b === null || a.to >= b.from) return null
     const words = state.sliceDoc(a.to, b.from)
@@ -38,15 +68,35 @@ const PIECES = {
     const room = /^\s.*\S.*\s$/s.test(words) ? 1 : 0
     return { name: 'md-code', from, to, marks: [[from, a.to + room], [b.from - room, to]] }
   },
-  Link(node) {
-    // Without an address of its own it may be no link at all: `[x]`, `list[0]`.
-    if (node.getChild('URL') === null) return null
-    const [open, close] = node.getChildren('LinkMark')
-    if (open === undefined || close === undefined || open.to >= close.from) return null
-    return { name: 'md-link', from: open.to, to: close.from, marks: [[node.from, open.to], [close.from, node.to]] }
+  Autolink(node, state) {
+    const [is, to] = [between('')(node), goes(state, node)]
+    return is && to && { ...is, ...to }
   },
-  URL({ parent, from, to }) {
-    return parent !== null && /^(?:Link|Image|Autolink|LinkReference)$/.test(parent.name) ? null : { name: 'md-link', from, to, marks: [] }
+  URL(node, state) {
+    const to = goes(state, node)
+    return to && { ...to, from: node.from, to: node.to, marks: [] }
+  },
+  Link(node, state) {
+    const [open, close] = node.getChildren('LinkMark')
+    const to = goes(state, node)
+    if (!to || open === undefined || close === undefined || !/\S/.test(state.sliceDoc(open.to, close.from))) return null
+    const image = open.nextSibling
+    const only = image?.name === 'Image' && image.from === open.to && image.to === close.from
+    // A picture that is a link is no words to underline, and it knows of its link itself.
+    return { ...(only ? { name: '' } : to), from: open.to, to: close.from, marks: [[node.from, open.to], [close.from, node.to]] }
+  },
+  Image(node, state) {
+    const [open, close] = node.getChildren('LinkMark')
+    const address = addressOf(state, node)
+    const to = address && meaningOf(address.text)
+    if (!open || !close || (to?.kind !== 'web' && (to?.kind !== 'file' || to.folder))) return null
+    const { from, to: end, parent } = node
+    const link = parent?.name === 'Link' ? goes(state, parent) : null
+    const alone = isAlone(state, link !== null && parent !== null ? parent : node)
+    const is = { alone, linked: link?.attributes.title ?? '', stop: !state.facet(EditorView.editable) }
+    const picture = new Picture(to, state.sliceDoc(open.to, close.from).replace(/\s+/g, ' ').trim(), is)
+    // In two parts, so that the places at both sides are outside of it.
+    return { name: '', from, to: end, marks: [[from, close.from], [close.from, end]], picture }
   },
   Escape: ({ from, to }) => ({ name: '', from, to, marks: [[from, from + 1]] }),
 }
@@ -109,8 +159,12 @@ export function drawMarks(state, from, to, touched, attempt, pieces = PIECES) {
         const drawn = piece.marks.map(([a, b]) => Decoration.mark({ class: on ? 'md-mark' : 'md-off' }).range(a, b))
         // Hidden letters are not quite without width (`doc.css`), and an address has many: but for its last one they are.
         if (!on) for (const [a, b] of piece.marks) if (b - a > 4) drawn.push(Decoration.mark({ class: 'md-none' }).range(a, b - 1))
+        if (piece.picture) {
+          drawn.push(Decoration.widget({ widget: piece.picture, side: 1 }).range(piece.to))
+          if (piece.picture.is.alone) drawn.push(Decoration.line({ class: 'md-pic' }).range(doc.lineAt(piece.from).from))
+        }
         if (piece.name === '') return drawn
-        const look = Decoration.mark({ class: on ? `${piece.name} md-on` : piece.name })
+        const look = Decoration.mark({ class: on ? `${piece.name} md-on` : piece.name, attributes: piece.attributes ?? {} })
         for (let a = piece.from; a < piece.to;) {
           const line = doc.lineAt(a)
           // The marks at the start of a further line, of a quote for one, are not the piece's.
@@ -121,7 +175,8 @@ export function drawMarks(state, from, to, touched, attempt, pieces = PIECES) {
         }
         return drawn
       }))
-      return true
+      // What the words of a picture are written with is not drawn anywhere.
+      return n.name !== 'Image'
     },
   })
   return out

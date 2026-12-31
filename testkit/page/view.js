@@ -18,7 +18,8 @@ export { AgentloftError }
  * @property {any} [kept]
  * @property {'light' | 'dark'} [scheme]
  * @property {string[]} [files] the files that are there, as the document's links name them
- * @property {Record<string, string>} [pictures] base64 by path
+ * @property {Record<string, string>} [pictures] base64 by path, of a `.svg` its text
+ * @property {boolean} [slow] pictures come only when the test says so: `stand.give()`
  * @property {Record<string, string>} [refuses] by the name of a call, the code it is refused with
  * @property {boolean} [old] an agentloft before 0.12.0
  */
@@ -48,6 +49,9 @@ const asked = (call, ...args) => {
 }
 /** @param {string} path */
 const none = (path) => new AgentloftError('failed', `${path} is not there`, { reason: 'notFound' })
+
+/** The pictures that wait. @type {(() => void)[]} */
+const waiting = []
 
 /** @type {string | null} */
 let edited = null
@@ -80,9 +84,11 @@ const file = {
   },
   async picture(path) {
     asked('picture', path)
+    if (given.slow) await new Promise((r) => waiting.push(() => r(undefined)))
     const data = given.pictures?.[path]
     if (data === undefined) throw none(path)
-    return new Blob([Uint8Array.from(atob(data), (c) => c.charCodeAt(0))], { type: path.endsWith('.svg') ? 'image/svg+xml' : 'image/png' })
+    if (path.endsWith('.svg')) return new Blob([data], { type: 'image/svg+xml' })
+    return new Blob([Uint8Array.from(atob(data), (c) => c.charCodeAt(0))], { type: 'image/png' })
   },
   async hasFiles(paths) {
     asked('hasFiles', [...paths])
@@ -194,6 +200,14 @@ const stand = {
   notes: (notes) => void heard.notes?.forEach((/** @type {any} */ p) => p.show(notes)),
   /** @param {number} id */
   reveal: (id) => void heard.notes?.forEach((/** @type {any} */ p) => p.reveal(id)),
+  /** The files that are there from now on, and their pictures. @param {string[]} files @param {Record<string, string>} pictures */
+  there(files, pictures = {}) {
+    Object.assign(given, { files, pictures: { ...given.pictures, ...pictures } })
+  },
+  /** From now on pictures wait. */
+  hold: () => { given.slow = true },
+  /** The pictures asked for until now come. Answers how many. */
+  give: () => waiting.splice(0).map((go) => go()).length,
   /** agentloft's key for bold; whether the page used it. */
   bold: () => used('bold'),
 }

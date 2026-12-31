@@ -35,7 +35,8 @@ html, body { height: 100%; }
   background: var(--al-bg);
   > .cm-scroller { font: 15px/1.65 var(--al-font-ui); }
   > .cm-scroller > .cm-gutters { background: var(--al-bg); }
-  > .cm-scroller > .cm-content { max-width: 798px; margin: 0 auto; padding: 56px 0 40vh; caret-color: var(--al-fg); }
+  /* As narrow as the page, whatever is in it: a large picture is made smaller, and does not make the page wider. */
+  > .cm-scroller > .cm-content { min-width: 0; max-width: 798px; margin: 0 auto; padding: 56px 0 40vh; caret-color: var(--al-fg); }
   > .cm-scroller > .cm-content > .cm-line { padding: 0;
     padding-inline: calc(var(--before) + var(--in, 0px)) calc(var(--after) + var(--out, 0px)); }
   > .cm-scroller > .cm-content > .cm-activeLine { background: none; }
@@ -181,10 +182,51 @@ html, body { height: 100%; }
   .md-struck { text-decoration: line-through; }
   .md-code { padding: 1px 4px; border-radius: 4px; font: .87em/1.4 var(--al-font-mono); background: var(--al-surface-3); }
   .md-link {
-    color: var(--al-accent); text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 3px;
+    color: var(--al-accent); text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 3px; cursor: pointer;
   }
-  .md-link.md-on { text-decoration: none; }
+  .md-link.md-gone { color: var(--al-fg-muted); text-decoration-style: dashed; }
+  .md-link.md-on { text-decoration: none; cursor: auto; }
+
+  /* Pictures. One on a line of its own has the whole line: its words in the text take no room until the caret is in them. */
+  &.md-pic:not(.md-here) { font-size: 0; line-height: 0; }
+  &.md-pic:not(.md-here) .md-off { vertical-align: baseline; padding: 0; }
+  &.md-pic .md-hang { font-size: var(--size); line-height: 1.65; }
+  &.md-pic > .cm-widgetBuffer { position: absolute; }
+  /* The editor's own, for a line that ends with something else than letters. */
+  &.md-pic > br { display: none; }
+  .md-picture { margin: 0; font: 13px/1.5 var(--al-font-ui); color: var(--al-fg); text-decoration: none; }
+  figure.md-picture { display: block; margin: 4px 0; }
+  .md-goes { cursor: pointer; }
+  .md-image {
+    display: inline-block; box-sizing: border-box; max-width: 100%; border: 1px solid var(--al-border); border-radius: var(--al-radius-m);
+    background: var(--al-surface-1); vertical-align: middle;
+  }
+  figure .md-image { display: block; }
+  figcaption { margin-top: 6px; font-size: 12.5px; color: var(--al-fg-muted); }
+  .md-frame {
+    display: inline-flex; box-sizing: border-box; max-width: 100%; height: auto; align-items: center; gap: 6px; padding: 1px 8px;
+    border: 1px dashed var(--al-border-strong); border-radius: var(--al-radius-m); background: none; color: var(--al-fg);
+    font: 13px/1.5 var(--al-font-ui); text-align: start; vertical-align: middle; white-space: nowrap;
+  }
+  .md-words { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+  .md-words small { margin-inline-start: 3px; color: var(--al-fg-muted); font: 12px/1.5 var(--al-font-mono); }
+  figure .md-frame { display: flex; gap: 10px; padding: 12px 14px; }
+  figure .md-words { flex: 1; white-space: normal; overflow-wrap: anywhere; }
+  figure .md-words small { display: block; margin: 0; }
+  figure .md-frame button { flex: none; }
+  /* One that comes at once shows no box before it. */
+  .md-late { animation: md-late .1s .3s both; }
 }
+@keyframes md-late { from { visibility: hidden; } }
+
+/* A letter goes a little below its line, which cuts off what is too long. */
+#page .al-lbl { line-height: 1.5; }
+
+/* What comes up beside a word. */
+.md-pop[popover] { position: fixed; inset: auto; margin: 0; position-area: none; }
+/* All of a long path is seen: its end says which file it is. */
+#page .md-pop .al-lbl { white-space: normal; overflow-wrap: anywhere; }
+.md-pop p { margin: 0; padding: 7px 9px; color: var(--al-fg-muted); }
 
 /* An agentloft without what this page needs. */
 .old { width: min(480px, 100% - 32px); margin: 48px auto; }

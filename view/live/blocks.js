@@ -73,10 +73,16 @@ export function rawLine({ doc }, line, node) {
   }
 }
 
-/** How far `to` is right of `from` in this line: a tab goes on to the next fourth column. @param {Line} line @param {number} from @param {number} to */
+/**
+ * How far `to` is right of `from` in this line: a tab goes on to the next fourth column.
+ * @param {Line} line @param {number} from @param {number} to
+ */
 const columns = ({ text, from: at }, from, to) => Math.max(0, countColumn(text, 4, to - at) - countColumn(text, 4, from - at))
 
-/** The line from `words` on, without the spaces and tabs of its first `room` columns. @param {Line} line @param {number} words @param {number} room */
+/**
+ * The line from `words` on, without the spaces and tabs of its first `room` columns.
+ * @param {Line} line @param {number} words @param {number} room
+ */
 function without(line, words, room) {
   let at = words
   while (at < line.to && columns(line, words, at) < room && /[ \t]/.test(line.text[at - line.from] ?? '')) at++

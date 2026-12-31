@@ -1,0 +1,156 @@
+// A link is followed: by a click, by a key at the caret, or by Enter on a link that has the keys. agentloft opens it only for an act of the
+// person's in this page, so it is asked right in the handler of that act, once.
+
+import * as sdk from '/sdk/1/editor.js'
+import { view as page } from '/sdk/1/view.js'
+import { goTo, headings, wordsOf } from './live/headings.js'
+import { linkAt } from './live/refs.js'
+import { headingFor, meaningOf } from './links.js'
+import { pop, unpop } from './menu.js'
+import { heard, isGone, known, theFile } from './there.js'
+
+const { EditorSelection } = sdk.state
+const { EditorView, ViewPlugin, keymap } = sdk.view
+const { forceParsing } = sdk.language
+
+/** @typedef {import('./live/lines.js').View} View */
+/** @typedef {import('./live/refs.js').Address} Address */
+/** Where on the screen a word is, for what comes up beside it. @typedef {{ left: number, bottom: number }} Spot */
+
+/** As CodeMirror tells it, whose keys these stand beside. */
+export const mac = /Mac|iP(hone|[oa]d)/.test(navigator.platform)
+/** The key that opens beside this file. @param {MouseEvent | KeyboardEvent} e */
+const beside = (e) => (mac ? e.metaKey : e.ctrlKey)
+/** How far a hand moves in a click, in pixels. */
+const STILL = 4
+
+/**
+ * Opens what an address means. Only right in the handler of the person's act.
+ * @param {View} view @param {import('./links.js').Meaning} to @param {Spot} spot @param {boolean} split
+ * @param {Address} address where it is written
+ */
+export function follow(view, to, spot, split, address) {
+  const file = view.state.facet(theFile)
+  if (file === null) return
+  /** @param {Promise<void>} opening */
+  const quietly = (opening) => {
+    const learn = (/** @type {boolean} */ is) => {
+      if (to.kind !== 'file' || (view.state.field(known).get(to.path) ?? true) === is) return
+      view.dispatch({ effects: heard.of(new Map([[to.path, is]])) })
+    }
+    opening.then(() => learn(true), (/** @type {any} */ e) => {
+      // The person said no, or was asked too often; and that there is no such file agentloft told them.
+      if (e?.reason === 'notFound') learn(false)
+      else if (e?.code !== 'cancelled' && e?.code !== 'limited') pop(spot, 'This link could not be opened', true, [])
+    })
+  }
+  if (to.kind === 'web') return quietly(file.openLink(to.url, { split }))
+  if (to.kind === 'mail') return quietly(page.openUrl(`mailto:${to.address}`))
+  /** @type {Parameters<typeof pop>[3]} */
+  const change = view.state.readOnly ? [] : [{
+    icon: 'pen',
+    words: 'Change the link',
+    press() {
+      const end = address.text.endsWith('>') ? address.to - 1 : address.to
+      view.focus()
+      view.dispatch({ selection: { anchor: Math.min(end, view.state.doc.length) }, scrollIntoView: true })
+    },
+  }]
+  if (to.kind === 'heading') {
+    forceParsing(view, view.state.doc.length, 500)
+    const all = headings(view.state)
+    const heading = all[headingFor(all.map((h) => wordsOf(view.state, h)), to.id)]
+    if (heading !== undefined) return goTo(view, heading)
+    // As in a browser, when no heading has that name.
+    if (/^(?:top)?$/i.test(to.id)) return void (view.scrollDOM.scrollTop = 0)
+    return pop(spot, 'There is no such heading here', true, change)
+  }
+  const open = () => quietly(file.openLink(to.path, { split, ...(to.line === null ? {} : { line: to.line }) }))
+  if (to.folder) return pop(spot, 'This is a folder, and does not open here', true, change)
+  if (!isGone(view.state, to)) return open()
+  // agentloft asks before it makes the file.
+  pop(spot, 'This file is not there', false, [{ icon: 'fileplus', words: `Make ${to.path}`, press: open }, ...change])
+}
+
+/**
+ * Follows the link at `pos`; false when there is none.
+ * @param {View} view @param {number} pos @param {-1 | 1} side @param {boolean} split @param {Spot | null} spot
+ */
+function followAt(view, pos, side, split, spot = view.coordsAtPos(pos)) {
+  const { address, shows } = linkAt(view.state, pos, side) ?? {}
+  const to = address && meaningOf(address.text, address.bare)
+  // A picture that is drawn has nothing to open; one from the web is only told of.
+  if (!address || !to || (shows && to.kind !== 'web')) return false
+  follow(view, to, spot ?? { left: 0, bottom: 0 }, split, address)
+  return true
+}
+
+/** The link that a click goes to; one with the caret in it is typed in, and opens only with ⌘. @param {MouseEvent} e */
+const linkUnder = (e) =>
+  e.target instanceof Element ? /** @type {HTMLElement | null} */ (e.target.closest(beside(e) ? '.md-link' : '.md-link:not(.md-on)')) : null
+
+/** The press that may become a click on a link. */
+const pressing = ViewPlugin.define(() => ({
+  /** @type {{ event: MouseEvent, from: number, moved: boolean } | null} */
+  now: null,
+}))
+
+const byMouse = EditorView.domEventHandlers({
+  mousedown(e, view) {
+    const plugin = view.plugin(pressing)
+    const link = linkUnder(e)
+    if (plugin === null) return false
+    const other = e.button !== 0 || e.shiftKey || e.altKey || (mac && e.ctrlKey)
+    plugin.now = link === null || other || e.detail > 1 ? null : { event: e, from: view.posAtDOM(link), moved: false }
+    return false
+  },
+  click(e, view) {
+    const press = view.plugin(pressing)?.now
+    const link = e.target instanceof Element ? /** @type {HTMLElement | null} */ (e.target.closest('.md-link')) : null
+    if (!press || link === null || press.moved || press.from !== view.posAtDOM(link)) return false
+    const { clientX: x, clientY: y } = press.event
+    if (Math.hypot(e.clientX - x, e.clientY - y) >= STILL) return false
+    const { bottom } = [...link.getClientRects()].find((r) => y >= r.top && y <= r.bottom) ?? link.getBoundingClientRect()
+    return followAt(view, press.from, 1, beside(press.event), { left: link.getBoundingClientRect().left, bottom })
+  },
+  keydown(e, view) {
+    // In Reading Tab goes from link to link.
+    const link = e.target instanceof HTMLElement ? e.target.closest('.md-link[tabindex]') : null
+    if (e.key !== 'Enter' || e.repeat || link === null || link !== document.activeElement) return false
+    return followAt(view, view.posAtDOM(link), 1, beside(e), link.getBoundingClientRect())
+  },
+  scroll: () => void unpop(),
+})
+
+/** A press on a link leaves the caret where it is. From there one can still select. */
+const noCaret = EditorView.mouseSelectionStyle.of((view, e) => {
+  const press = view.plugin(pressing)?.now
+  if (!press || press.event !== e) return null
+  let from = view.posAtCoords({ x: e.clientX, y: e.clientY }, false)
+  let was = view.state.selection
+  return {
+    get(now) {
+      if (!press.moved && Math.hypot(now.clientX - e.clientX, now.clientY - e.clientY) < STILL) return was
+      press.moved = true
+      return EditorSelection.single(from, view.posAtCoords({ x: now.clientX, y: now.clientY }, false))
+    },
+    update(u) {
+      if (!u.docChanged) return
+      from = u.changes.mapPos(from)
+      was = was.map(u.changes)
+    },
+  }
+})
+
+/** The key for the link at the caret. @param {boolean} split @returns {(view: View) => boolean} */
+const here = (split) => (view) => {
+  const { head } = view.state.selection.main
+  return followAt(view, head, 1, split) || followAt(view, head, -1, split)
+}
+
+export const following = [
+  pressing,
+  byMouse,
+  noCaret,
+  keymap.of([{ key: 'Alt-Enter', run: here(false) }, { key: 'Mod-Alt-Enter', run: here(true) }]),
+]

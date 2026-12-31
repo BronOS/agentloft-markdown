@@ -1,17 +1,13 @@
 // The outline: a menu of the document's headings that goes to one, with a mark at the one in sight.
 
 import * as sdk from '/sdk/1/editor.js'
-import { view as page } from '/sdk/1/view.js'
-import { headings, wordsOf } from './live/headings.js'
+import { goTo, headings, TOP, wordsOf } from './live/headings.js'
+import { asMenu, isOpen } from './menu.js'
 
-const { EditorView } = sdk.view
 const { forceParsing } = sdk.language
 
 /** @typedef {import('./live/headings.js').Heading} Heading */
 /** @typedef {import('/sdk/1/editor.js').view.EditorView} View */
-
-/** Where a heading that one goes to comes to stand, from the top: below the switch, which lies over the text. */
-const TOP = 46
 
 /**
  * The heading whose part one is in: the caret's while that is on the screen, else the part at the top of the screen.
@@ -28,8 +24,7 @@ function inSight(view, all) {
 
 /** @param {HTMLElement} opener its button @param {HTMLElement} menu the button's popover @param {View} view */
 export function outline(opener, menu, view) {
-  const items = () => /** @type {HTMLElement[]} */ ([...menu.children].filter((e) => e.role === 'menuitem'))
-  const isOpen = () => menu.matches(':popover-open')
+  const items = asMenu(menu)
 
   /** @param {Heading} heading @param {string} name @param {boolean} here */
   const row = (heading, name, here) => {
@@ -45,9 +40,7 @@ export function outline(opener, menu, view) {
     item.append(words)
     item.addEventListener('click', () => {
       menu.hidePopover()
-      view.focus()
-      const effects = EditorView.scrollIntoView(heading.words, { y: 'start', yMargin: TOP })
-      view.dispatch({ selection: { anchor: heading.words }, effects })
+      goTo(view, heading)
     })
     return item
   }
@@ -67,29 +60,8 @@ export function outline(opener, menu, view) {
     if (open) fill()
   })
   menu.addEventListener('toggle', () => {
-    if (!isOpen()) return
+    if (!isOpen(menu)) return
     const here = items().find((i) => i.hasAttribute('aria-current')) ?? menu
     here.focus()
-  })
-  menu.addEventListener('keydown', (e) => {
-    if (e.key === 'Tab') return menu.hidePopover()
-    if (e.metaKey || e.ctrlKey || e.altKey) return
-    const all = items()
-    const now = all.findIndex((i) => i === document.activeElement)
-    const to = { ArrowDown: (now + 1) % all.length, ArrowUp: (now > 0 ? now : all.length) - 1, Home: 0, End: all.length - 1 }[e.key]
-    if (to === undefined) return
-    e.preventDefault()
-    all[to]?.focus()
-  })
-  // The one under the mouse is the one with the keys.
-  menu.addEventListener('pointermove', (e) => {
-    const item = e.target instanceof Element ? e.target.closest('.al-mi') : null
-    if (item instanceof HTMLElement && item !== document.activeElement) item.focus({ preventScroll: true })
-  })
-  // Else the key would close the overlay that the file is in.
-  page.onEscape(() => {
-    if (!isOpen()) return false
-    menu.hidePopover()
-    return true
   })
 }

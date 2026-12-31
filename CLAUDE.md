@@ -10,12 +10,15 @@ in `docs/plans/`. It needs agentloft 0.12.0.
 - `view/`: the page, all of the plugin. `doc.html`, `doc.css` and `doc.js` put it together: the SDK's editor with our extensions.
   `modes.js` has the modes: one compartment, `modeOf(state)` for what draws. How a mode looks is in `doc.css`, by `data-mode` on the
   editor.
-- `view/live/`: what is drawn in Live and Reading. `draw.js` is the editor's plugin: what is on the screen, where marks show, the
-  mouse held, ticking. `lines.js` reads a line (heading, list, box, quote, rule) and hangs its marks beside the words; `marks.js` has the
-  pieces inside a line. Hidden marks stay in the page (`md-off`, `md-hang`), so that the words neither move nor part; `edges.js` keeps the caret
+- `view/live/`: what is drawn in Live and Reading. `draw.js` is the editor's plugin: what is on the screen, where marks show, the mouse
+  held, ticking. `lines.js` reads a line (heading, list, box, quote, rule) and hangs its marks beside the words; `marks.js` has the pieces
+  inside a line. Hidden marks stay in the page (`md-off`, `md-hang`), so that the words neither move nor part; `edges.js` keeps the caret
   and what is deleted out of the marks at the edge of a line. `blocks.js` has code, callouts and the properties at the top, `headings.js`
   the document's headings and what is folded, `still.js` keeps the caret's line in place when the parser comes to the text around it.
-- `view/outline.js`: the outline, a menu of the headings.
+  `refs.js` finds the address of a link or a picture, also one that stands on a line of its own (`[id]: address`).
+- `view/links.js`: what an address means, `follow.js`: a click or a key opens it, `there.js`: which files on the screen are there,
+  `pictures.js`: pictures, loaded and given back.
+- `view/outline.js`: the outline, a menu of the headings. `menu.js` has the keys of a menu, and the small one beside a word.
 - `backend/main.ts`: nothing to do; a plugin must have one.
 - `test/*.test.mjs`: plain functions, in Node (`testkit/node.mjs` lets a module of `view/` that imports the SDK's editor run there, and
   `stateOf` gives a parsed document). `test/page/`: the page by itself. `test/bytes/`: the "no byte changes" run.
@@ -45,6 +48,10 @@ daemon built.
   not at the whole tree.
 - A button that asks agentloft for something (Copy, a link) must let the press bring the keys into the page when they are elsewhere: a click
   without them does not count as one, and agentloft asks the person first.
+- A document may come from anybody. `meaningOf` in `view/links.js` alone decides what an address means, and its table is
+  `test/links.test.mjs`: what it does not know is no link and stays as it is written. Words of a document reach the page only as text, and
+  nothing in the page asks the web: a picture from there is a box (`test/page/pictures.mjs`).
+- `view.file.openLink` is called right in the handler of the person's act, once an act. A link's title is its real address.
 - Reading changes nothing but a box that the person ticks: one named exception (`ticked`) in the guard of `modes.js`. A read-only file never
   changes.
 - Plain JavaScript, its types checked from JSDoc. No build step, no dependency, no code of others, and no extensions by other plugins.

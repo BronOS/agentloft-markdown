@@ -23,7 +23,7 @@ test('⌘E goes to Source and back to what was before it', () => {
 
 test('only Reading makes a text read-only by itself', async () => {
   for (const mode of ['live', 'source', 'reading']) {
-    const state = await stateOf('# One\n', modes(mode))
+    const state = await stateOf('# One\n', modes(mode, {}))
     assert.equal(modeOf(state), mode)
     assert.equal(state.readOnly, mode === 'reading')
   }
