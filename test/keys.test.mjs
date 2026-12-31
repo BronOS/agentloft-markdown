@@ -9,7 +9,7 @@ import { adding, named, THINGS } from '../view/insert.js'
 import { endItem, moveItems } from '../view/lists.js'
 import { parsedTo } from '../view/tables/edits.js'
 
-const { EditorSelection, EditorState } = sdk.state
+const { countColumn, EditorSelection, EditorState } = sdk.state
 const { syntaxTree } = sdk.language
 
 async function stateAt(marked) {
@@ -109,11 +109,23 @@ test('a link, with its address to be written', async () => {
     ['a wo^rd b', 'a [word](«address») b'],
     ['a [wo^rd](x.md)', 'a [word](«x.md»)'],
     ['[word](«address»)', '«word»'],
+    ['[https://ex^ample.org](guide.md)', '[https://example.org](«guide.md»)'],
+    ['[«https://example.org»](address)', '«https://example.org»'],
+    ['[https://ex^ample.org][id]\n\n[id]: guide.md', '[https://ex^ample.org][id]\n\n[id]: guide.md'],
     ['«https://x.example»', '[«words»](https://x.example)'],
     ['«a\nb»', '«a\nb»'],
     ['«**a** b»', '[**a** b](«address»)'],
   ])
   assert.equal(await pressed('a «word» b', 'link', 'link'), 'a «word» b')
+})
+
+test('in code and in the properties no key for a look changes anything', async () => {
+  for (const marked of ['```\n**^**\n```', '    **^**', '> ```\n> **^**\n> ```', '```\n*^*\n```', '```\n~~^~~', '```\n`^`\n```', '<div>\n**^**\n</div>',
+    '---\na: **^**\n---\n', '```\na wo^rd\n```']) {
+    for (const kind of ['bold', 'italic', 'struck', 'code', 'link']) assert.equal(await pressed(marked, kind), marked, `${marked} ${kind}`)
+  }
+  // Where they are marks they go as they came.
+  await same('bold', [['a **^** b', 'a ^ b'], ['**^**', '^']])
 })
 
 test('a mark that is typed goes around, and takes nothing away', async () => {
@@ -310,6 +322,16 @@ test('Tab takes an item in, with all that is in it', async () => {
   ])
 })
 
+test('a tab after a mark is as wide as it is there', async () => {
+  await list(INTO, [
+    ['-\tparent\n- child^', '-\tparent\n    - child^'],
+    ['1.\tparent\n2. child^', '1.\tparent\n    1. child^'],
+    // The words stay where the tab holds them, and so does what is below them.
+    ['- a\n-\tb^\n    more', '- a\n  -\tb^\n    more'],
+  ])
+  await list(OUT, [['-\ta\n    -\tb^\n        more', '-\ta\n-\tb^\n    more'], ['- a\n  -\tb^\n    more', '- a\n-\tb^\n    more']])
+})
+
 test('and Shift+Tab out again', async () => {
   await list((s) => moveItems(s, true), [
     ['- one\n  - t^wo', '- one\n- t^wo'],
@@ -402,9 +424,11 @@ test('any list: an item goes one level with all that is in it, and no other one 
       }
       const at = levels[depth]
       const mark = at.sign === '.' ? `${at.number}.` : at.sign
+      const gap = luck.one([' ', ' ', ' ', ' ', '\t'])
       at.number += at.step
-      at.words = at.column + mark.length + 1
-      lines.push(`${quote}${' '.repeat(at.column)}${mark} w${n}`)
+      const lead = `${quote}${' '.repeat(at.column)}${mark}${gap}`
+      at.words = countColumn(lead, 4) - quote.length
+      lines.push(`${lead}w${n}`)
       if (luck.next(5) === 0) lines.push(`${quote}${' '.repeat(at.words)}more`)
       if (luck.next(5) === 0) {
         // A paragraph of its own, in this item or in one that it is in.
@@ -443,7 +467,7 @@ test('any list: an item goes one level with all that is in it, and no other one 
     const next = parsedTo(state.update(done).state, done.changes.newLength)
     const said = `${seed} ${out ? 'out' : 'in'}\n${shown(state)}\n=>\n${shown(next)}`
     assert.deepEqual(outline(next), want, said)
-    const words = (t) => t.replace(/^[\s>]*(?:[-*]|\d+\.)?[ ]*/gm, '')
+    const words = (t) => t.replace(/^[\s>]*(?:[-*]|\d+\.)?[ \t]*/gm, '')
     assert.equal(words(next.doc.toString()), words(text), said)
   }
 })

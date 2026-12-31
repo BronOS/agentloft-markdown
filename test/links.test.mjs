@@ -189,6 +189,23 @@ test('an address on a line of its own', async () => {
   })
 })
 
+test('the name of such a line may go on in the next one', async () => {
+  const text = '[label][my ref] [b][in a quote] [c][no\\] it] [d][none]\n\n[my\nref]: guide.md\n\n> [in a\n> quote]: <a b.md>\n\n[no\\]\n  it]:\nc.md\n\n[none\n\n]: d.md\n'
+  const want = { '[label][my ref]': 'guide.md', '[b][in a quote]': '<a b.md>', '[c][no\\] it]': 'c.md' }
+  assert.deepEqual(await addresses(text), want)
+  // Also before the parser has come there.
+  const { EditorState } = (await import('/sdk/1/editor.js')).state
+  const bare = EditorState.create({ doc: text, extensions: refs })
+  assert.deepEqual(bare.field(refs).map((r) => r.id), ['my ref', 'in a quote', 'no\\] it'])
+})
+
+test('a file of 200,000 such lines opens', async () => {
+  const { EditorState } = (await import('/sdk/1/editor.js')).state
+  const empty = EditorState.create({ doc: '', extensions: refs })
+  const state = empty.update({ changes: { from: 0, insert: Array.from({ length: 200_000 }, (_, n) => `[${n}]: a.md`).join('\n') } }).state
+  assert.equal(state.field(refs).length, 200_000)
+})
+
 test('such lines are found again after every change, and the parser need not have come to them', async () => {
   const { EditorState } = (await import('/sdk/1/editor.js')).state
   const ids = (state) => state.field(refs).map(({ id, at }) => [id, state.sliceDoc(at, at + 1)])
@@ -197,8 +214,8 @@ test('such lines are found again after every change, and the parser need not hav
   // Made-up changes, the same with each run.
   let seed = 7
   const random = (n) => (seed = (seed * 1103515245 + 12345) % 2 ** 31) % n
-  const pieces = ['[d]: x\n', '\n', ']', '[', ']: ', 'a', '> ', '\n[e]: y\n']
-  for (let i = 0; i < 400; i++) {
+  const pieces = ['[d]: x\n', '\n', ']', '[', ']: ', 'a', '> ', '\n[e]: y\n', '[f\ng]: z\n', '\\', '\n[', '\nh]: ']
+  for (let i = 0; i < 3000; i++) {
     const change = () => {
       const from = random(state.doc.length + 1)
       return { from, to: Math.min(state.doc.length, from + random(4)), insert: pieces[random(pieces.length)] }

@@ -6,6 +6,7 @@ import { test } from 'node:test'
 import * as sdk from '/sdk/1/editor.js'
 import { stateOf } from '../testkit/node.mjs'
 import { meaningOf } from '../view/links.js'
+import { refs } from '../view/live/refs.js'
 import { gridOf, linkOver, tableIn } from '../view/paste.js'
 import { linksAt, linkTo, picturesOf, textAt } from '../view/saving.js'
 import { fromSource, parsedTo, tableAt } from '../view/tables/edits.js'
@@ -174,6 +175,19 @@ test('an address over words makes a link of them', async () => {
     // Marks that cross are only signs, and a link may have them.
     if (marked !== '**«a** b»') assert.equal(out, null, `${marked} ${address}`)
   }
+})
+
+test('nor in a link whose address stands on a line of its own', async () => {
+  const over = async (marked) => {
+    const state = await stateAt(marked, [refs])
+    const { from, to } = state.selection.main
+    return linkOver(state, from, to, 'https://x.example')
+  }
+  for (const link of ['[«Words»][id]', '[«id»][]', '[«id»]', '[some «Words»][id]', '![«Words»][id]']) {
+    assert.equal(await over(`${link} more\n\n[id]: guide.md`), null, link)
+  }
+  // Brackets that go nowhere are only signs.
+  assert.equal((await over('[«Words»][none]'))?.insert, '[Words](https://x.example)')
 })
 
 test('the link to a picture names its file, whatever the name', () => {

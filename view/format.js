@@ -5,6 +5,7 @@
 // where no marks can do that nothing changes. `press` does it in an editor. What one press did the same press takes back, byte for byte.
 
 import * as sdk from '/sdk/1/editor.js'
+import { RAW } from './live/blocks.js'
 import { propertiesEnd, readLine } from './live/lines.js'
 import { parsedTo, tableAt } from './tables/edits.js'
 import { canType } from './tables/found.js'
@@ -475,6 +476,12 @@ function wordAt(state, pos, prose) {
   return word === null || word.from >= pos || word.to <= pos ? null
     : { from: Math.max(word.from, prose.from), to: Math.min(word.to, prose.to) }
 }
+/** Whether `pos` is in a block that is shown as it is written: there a mark is a sign. @param {State} state @param {number} pos */
+function inRaw(state, pos) {
+  let node = /** @type {Node | null} */ (syntaxTree(state).resolveInner(pos, -1))
+  while (node !== null && !(RAW.has(node.name) && node.name !== 'Table')) node = node.parent
+  return node !== null
+}
 /** @param {State} state @param {number} pos */
 const proseAt = (state, pos) => proseOf(state, state.doc.lineAt(pos)).find(({ from, to }) => pos >= from && pos <= to)
 
@@ -487,6 +494,7 @@ function atCaret(state, kind) {
   const { head: pos } = state.selection.main
   const { node, mark } = KINDS[kind]
   const { doc } = state
+  if (pos < propertiesEnd(state) || inRaw(state, pos)) return null
   const pieces = piecesOf(state, pos, pos)
   if (pieces.length === 0) {
     // Marks with nothing between them: the parser knows nothing of them, or takes `****` for a rule.
@@ -624,8 +632,9 @@ export function link(state) {
   const pieces = piecesOf(state, first, last)
   const is = pieces.find((p) => p.name === 'Link' && (empty ? p.from < first && p.to > first : p.from < last && p.to > first))
   if (is !== undefined) {
-    const url = is.node.getChild('URL')
-    if (url === null) return null
+    // An address among its words is words.
+    const url = is.node.getChildren('URL').find((u) => u.from > is.b)
+    if (url === undefined) return null
     if (state.sliceDoc(url.from, url.to) !== ADDRESS) return { changes: [], selection: at(url.from, url.to) }
     const marks = new Marks()
     marks.drop(is)

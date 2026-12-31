@@ -6,6 +6,7 @@
 import * as sdk from '/sdk/1/editor.js'
 import { wordsIn } from './format.js'
 import { meaningOf } from './links.js'
+import { addressOf } from './live/refs.js'
 import { picturesOf, savePictures, textAt } from './saving.js'
 import { parsedTo, tableAt, tableFromCells } from './tables/edits.js'
 import { canType } from './tables/found.js'
@@ -233,7 +234,7 @@ export function linkOver(state, from, to, pasted) {
   if (meaningOf(words, true) !== null || meaningOf(linked(address)) === null) return null
   // Of two links, one in the other, only the inner one would be left.
   for (let n = /** @type {Node | null} */ (syntaxTree(state).resolveInner(start, 1)); n !== null; n = n.parent) {
-    if ((n.name === 'Link' || n.name === 'Image') && n.getChild('URL') !== null) return null
+    if ((n.name === 'Link' || n.name === 'Image') && addressOf(state, n) !== null) return null
   }
   const changes = { from: start, to: stop, insert: `[${words}](${linked(address)})` }
   const end = start + changes.insert.length

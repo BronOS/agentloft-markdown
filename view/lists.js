@@ -38,9 +38,17 @@ function read({ doc }, item) {
   const at = from - line.from
   const [, mark = '', gap = ''] = MARK.exec(line.text.slice(at)) ?? []
   const column = countColumn(line.text, 4, at)
+  const words = wordsAt(column, mark, gap)
+  return { line, from, mark, gap, column, words, lead: line.text.slice(0, at), number: /^\d/.test(mark) ? parseInt(mark, 10) : -1 }
+}
+
+/** The column where the words of an item begin: a tab after its mark is as wide as it is there. */
+/** @param {number} column the mark's @param {string} mark @param {string} gap */
+function wordsAt(column, mark, gap) {
+  const end = column + mark.length
+  const room = countColumn(' '.repeat(end) + gap, 4) - end
   // More than four spaces after the mark are a block of code in it.
-  const words = column + mark.length + (gap.length > 4 ? 1 : Math.max(1, gap.length))
-  return { line, from, mark, column, words, lead: line.text.slice(0, at), number: /^\d/.test(mark) ? parseInt(mark, 10) : -1 }
+  return end + (room > 4 ? 1 : Math.max(1, room))
 }
 
 /** @param {Node | null} node */
@@ -87,15 +95,40 @@ const itemsOf = (list) => (isList(list) ? /** @type {Node} */ (list).getChildren
 const isOnes = ([one, two]) => one !== undefined && two !== undefined && one.number >= 0 && one.number === two.number
 
 /**
- * An item with all that is in it goes so many columns to the right.
- * @param {State} state @param {Node} item @param {Read} is @param {number} by
+ * The lines of an item from the line `n` on go `by` columns to the right. A tab after a mark may hold its words where they are, so each
+ * item that begins there is asked how far its own lines go.
+ * @param {State} state @param {Node} item @param {number} n @param {number} by @param {number} quotes @param {number} least as for `shift`
+ * @returns {Change[]}
  */
-function whole(state, item, is, by) {
-  const quotes = is.lead.split('>').length - 1
-  const out = shift(state, is.line, quotes, by, 0)
-  const last = state.doc.lineAt(item.to).number
-  for (let n = is.line.number + 1; n <= last; n++) out.push(...shift(state, state.doc.line(n), quotes, by, is.words))
+function under(state, item, n, by, quotes, least) {
+  const { doc } = state
+  /** @type {Change[]} */
+  const out = []
+  const upTo = (/** @type {number} */ end) => { for (; n < end; n++) out.push(...shift(state, doc.line(n), quotes, by, least)) }
+  const lists = [...item.getChildren('BulletList'), ...item.getChildren('OrderedList')].toSorted((x, y) => x.from - y.from)
+  for (const x of lists.flatMap(itemsOf)) {
+    const it = read(state, x)
+    const end = doc.lineAt(x.to).number
+    if (end < n) continue
+    // One beside the mark of the item that it is in goes with that one's line.
+    const beside = it.line.number < n
+    upTo(it.line.number)
+    out.push(...whole(state, x, it, it.column + by, it.mark, least).filter((c) => !beside || c.from > it.line.to))
+    n = end + 1
+  }
+  upTo(doc.lineAt(item.to).number + 1)
   return out
+}
+
+/**
+ * An item goes to another column, with all that is in it: that stays below its words.
+ * @param {State} state @param {Node} item @param {Read} is @param {number} column @param {string} [mark] its mark there
+ * @param {number} [least] @returns {Change[]}
+ */
+function whole(state, item, is, column, mark = is.mark, least = is.words) {
+  const quotes = is.lead.split('>').length - 1
+  const by = wordsAt(column, mark, is.gap) - is.words
+  return [...shift(state, is.line, quotes, column - is.column, 0), ...under(state, item, is.line.number + 1, by, quotes, least)]
 }
 
 /**
@@ -124,11 +157,9 @@ function moveAll(state, items, out) {
     const it = read(state, item)
     const start = like === undefined ? 1 : ones ? number : number + 1
     const now = number < 0 ? mark : `${ones ? start : start + n}${mark.at(-1)}`
-    const by = column + now.length - it.column - it.mark.length
-    const [own, rest] = [shift(state, it.line, it.lead.split('>').length - 1, column - it.column, 0), whole(state, item, it, by)]
-    changes.push(...own, ...rest.filter((c) => c.from > it.line.to))
+    changes.push(...whole(state, item, it, column, now))
     if (now !== it.mark) changes.push({ from: it.from, to: it.from + it.mark.length, insert: now })
-    words = it.words + by
+    words = wordsAt(column, now, it.gap)
   }
   if (!out) return changes
   // The items after them in the list that they leave are in the last of them now, and have to stand below its words.
@@ -138,20 +169,17 @@ function moveAll(state, items, out) {
   // So is what else stands below them in the item that they leave: a paragraph, code, a table.
   const list = /** @type {Node} */ (first.parent)
   const quotes = is.lead.split('>').length - 1
-  for (let n = state.doc.lineAt(list.to).number + 1; n <= state.doc.lineAt(holds.to).number; n++) {
-    changes.push(...shift(state, state.doc.line(n), quotes, words - next.words, next.words))
-  }
+  changes.push(...under(state, holds, state.doc.lineAt(list.to).number + 1, words - next.words, quotes, next.words))
   // Below words only a list that begins with 1 is one.
   let [start, was] = [(inner.at(-1)?.number ?? -1) < 0 ? 1 : 0, 0]
   for (const item of siblings.filter((x) => x.from > last.from)) {
     const it = read(state, item)
     const to = below ?? (it.column >= words && it.column < words + 4 ? it.column : words)
-    changes.push(...whole(state, item, it, to - it.column))
-    if (it.number < 0 || start === 0 || (start > 1 && it.number !== was + 1)) start = 0
-    else {
-      changes.push({ from: it.from, to: it.from + it.mark.length, insert: `${start++}${it.mark.at(-1)}` })
-      was = it.number
-    }
+    if (it.number < 0 || (start > 1 && it.number !== was + 1)) start = 0
+    const now = start === 0 ? it.mark : `${start++}${it.mark.at(-1)}`
+    changes.push(...whole(state, item, it, to, now))
+    if (now !== it.mark) changes.push({ from: it.from, to: it.from + it.mark.length, insert: now })
+    was = it.number
   }
   return changes
 }
@@ -191,7 +219,8 @@ function numbered(state, moved, order) {
       if (n.name !== 'OrderedList') return
       let [last, on, above] = [0, false, 0]
       for (const item of itemsOf(n.node)) {
-        const { line, from, mark, number, words, lead } = read(state, item)
+        const it = read(state, item)
+        const { line, from, mark, column, number } = it
         const was = order.get(line.number)
         const mine = moved.has(line.number)
         on ||= mine || (was !== undefined && was.after !== above)
@@ -200,11 +229,8 @@ function numbered(state, moved, order) {
           if (was?.follows !== true) return
           const text = `${last + 1}${mark.at(-1)}`
           if (text !== mark) out.push({ from, to: from + mark.length, insert: text })
-          // A longer number moves the words, and what is below them goes along to stay in the item.
-          const by = text.length - mark.length
-          const quotes = lead.split('>').length - 1
-          const end = doc.lineAt(item.to).number
-          for (let k = line.number + 1; by > 0 && k <= end; k++) out.push(...shift(state, doc.line(k), quotes, by, words))
+          // A longer number moves the words, and so may any other before a tab: what is below them goes along to stay in the item.
+          if (text.length > mark.length || it.gap.includes('\t')) out.push(...whole(state, item, it, column, text))
           last++
         } else last = number
       }

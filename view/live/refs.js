@@ -14,8 +14,47 @@ const { syntaxTree } = sdk.language
 /** @typedef {{ id: string, at: number }} Ref */
 
 const REF = /^([\s>*+-]*(?:\d+[.)]\s+)?)\[((?:[^[\]\\]|\\.)+)\]:[ \t]*(<[^<>]*>|[^\s<]\S*)?/
+/** The same whose name goes on in the next line. */
+const OPEN = /^([\s>*+-]*(?:\d+[.)]\s+)?)\[((?:[^[\]\\]|\\.)*\\?)$/
+const REST = /^((?:[^[\]\\]|\\.)*)\]:[ \t]*(<[^<>]*>|[^\s<]\S*)?/
+/** What quotes put before a line. */
+const QUOTES = /^[ \t]*(?:>[ \t]?)*/
+/** The parser reads a name no further, in letters. */
+const LONG = 1000
 
-const idOf = (/** @type {string} */ words) => words.trim().replace(/\s+/g, ' ').toLowerCase()
+const idOf = (/** @type {string} */ words) => words.trim().replace(/\n[ \t]*(?:>[ \t]?)*/g, ' ').replace(/\s+/g, ' ').toLowerCase()
+
+/**
+ * What the line that begins at `from` says of an id, and the address when it is on the line where the id ends.
+ * @param {import('/sdk/1/editor.js').state.Text} doc @param {number} from @param {string} text the line
+ * @returns {{ ref: Ref, url: Address | null } | null}
+ */
+function refOn(doc, from, text) {
+  if (!text.includes('[')) return null
+  /** @param {string} before @param {string} id @param {string | undefined} url @param {number} end */
+  const found = (before, id, url, end) => {
+    // `[^1]:` is a note at the foot of the page, whatever its first word is.
+    if (idOf(id) === '' || id.startsWith('^')) return null
+    return { ref: { id: idOf(id), at: from + before.length }, url: url === undefined ? null : { text: url, from: end - url.length, to: end, bare: false } }
+  }
+  const one = REF.exec(text)
+  if (one !== null) return found(one[1] ?? '', one[2] ?? '', one[3], from + one[0].length)
+  const open = OPEN.exec(text)
+  if (open === null) return null
+  let id = open[2] ?? ''
+  for (let end = from + text.length; end < doc.length && id.length < LONG;) {
+    const line = doc.lineAt(end + 1)
+    const lead = QUOTES.exec(line.text)?.[0].length ?? 0
+    const words = line.text.slice(lead)
+    if (words === '') return null
+    const last = REST.exec(words)
+    if (last !== null) return found(open[1] ?? '', `${id}\n${last[1]}`, last[2], line.from + lead + last[0].length)
+    if (/^(?:[^[\]\\]|\\.)*\\?$/.exec(words) === null) return null
+    id += `\n${words}`
+    end = line.to
+  }
+  return null
+}
 
 /** @param {import('/sdk/1/editor.js').state.Text} doc @param {number} from the start of a line @param {number} to the end of one */
 function refsIn(doc, from, to) {
@@ -24,14 +63,25 @@ function refsIn(doc, from, to) {
   let at = from
   for (const text of doc.iterRange(from, to)) {
     // A line's end comes by itself.
-    if (text !== '\n' && text.includes(']:')) {
-      const [, before = '', id = ''] = REF.exec(text) ?? []
-      // `[^1]:` is a note at the foot of the page, whatever its first word is.
-      if (id !== '' && !id.startsWith('^')) out.push({ id: idOf(id), at: at + before.length })
-    }
+    const found = text === '\n' ? null : refOn(doc, at, text)
+    if (found !== null) out.push(found.ref)
     at += text.length
   }
   return out
+}
+
+/**
+ * Where a name can begin that goes on at `pos`: some lines before it, up to an empty one.
+ * @param {import('/sdk/1/editor.js').state.Text} doc @param {number} pos
+ */
+function startOf(doc, pos) {
+  let line = doc.lineAt(pos)
+  while (line.from > 0 && pos - line.from < LONG) {
+    const above = doc.lineAt(line.from - 1)
+    if (!/[^\s>]/.test(above.text)) break
+    line = above
+  }
+  return line.from
 }
 
 /**
@@ -42,19 +92,25 @@ export const refs = StateField.define({
   create: ({ doc }) => refsIn(doc, 0, doc.length),
   update(was, tr) {
     if (!tr.docChanged) return was
-    const { doc } = tr.startState
-    let kept = was
-    /** @type {Ref[]} */
-    const found = []
-    tr.changes.iterChangedRanges((a, b, c, d) => {
-      const [from, to] = [doc.lineAt(a).from, doc.lineAt(b).to]
-      kept = kept.filter(({ at }) => at < from || at > to)
-      found.push(...refsIn(tr.newDoc, tr.newDoc.lineAt(c).from, tr.newDoc.lineAt(d).to))
+    const [{ doc }, { newDoc, changes }] = [tr.startState, tr]
+    /** What is read again, in the text of before and in the new one. @type {{ from: number, to: number, a: number, b: number }[]} */
+    const parts = []
+    changes.iterChangedRanges((a, b, c, d) => {
+      const [from, to] = [startOf(doc, a), doc.lineAt(b).to]
+      const first = Math.min(startOf(newDoc, c), newDoc.lineAt(changes.mapPos(from, -1)).from)
+      parts.push({ from, to, a: first, b: Math.max(newDoc.lineAt(d).to, newDoc.lineAt(changes.mapPos(to, 1)).to) })
     })
-    const moved = kept.map(({ id, at }) => ({ id, at: tr.changes.mapPos(at, 1) }))
-    // By their places: a line with two changes was read twice.
-    return found.length === 0 ? moved
-      : [...new Map([...moved, ...found].map((r) => [r.at, r])).values()].toSorted((x, y) => x.at - y.at)
+    /** By their places: of two changes near each other some lines are read twice. @type {Map<number, Ref>} */
+    const all = new Map()
+    for (const { id, at } of was) {
+      if (parts.some((p) => at >= p.from && at <= p.to)) continue
+      const now = changes.mapPos(at, 1)
+      if (!parts.some((p) => now >= p.a && now <= p.b)) all.set(now, { id, at: now })
+    }
+    const kept = all.size
+    for (const { a, b } of parts) for (const ref of refsIn(newDoc, a, b)) all.set(ref.at, ref)
+    const list = [...all.values()]
+    return all.size === kept ? list : list.toSorted((x, y) => x.at - y.at)
   },
 })
 
@@ -67,9 +123,8 @@ function lookUp(state, words) {
     if (tree.length <= ref.at && tree.length < state.doc.length) {
       // Such lines are mostly at the end, and the parser may never come there in a long document.
       const line = state.doc.lineAt(ref.at)
-      const [all = '', , , text] = REF.exec(line.text) ?? []
-      const to = line.from + all.length
-      if (text !== undefined) return { text, from: to - text.length, to, bare: false }
+      const { url } = refOn(state.doc, line.from, line.text) ?? {}
+      if (url) return url
       continue
     }
     let node = /** @type {Node | null} */ (tree.resolveInner(ref.at, 1))
