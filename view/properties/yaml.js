@@ -78,7 +78,7 @@ function other(s) {
   if (/^(?:true|false|yes|no|on|off|y|n)$/i.test(s)) return 'yes or no'
   if (/^\d{4}-\d\d?-\d\d?(?:$|[Tt\s])/.test(s)) return 'a date'
   if (/^[-+]?\d[\d_]*(?::\d+)+(?:\.\d*)?$/.test(s)) return 'a time'
-  if (isNumber(s) || /^[-+]?(?:0[box][\da-f_]+|[\d_]*\d[\d_]*\.?[\d_]*(?:e[-+]?\d+)?|\.(?:inf|nan))$/i.test(s)) return 'a number'
+  if (isNumber(s) || /^[-+]?(?:0[box][\da-f_]+|(?=_*\d)[\d_]+(?:\.[\d_]*)?(?:e[-+]?\d+)?|\.(?:inf|nan))$/i.test(s)) return 'a number'
   return /^(?:=|<<)$/.test(s) ? 'a sign' : ''
 }
 
@@ -87,7 +87,13 @@ function other(s) {
 const HIDDEN = /[\u0000-\u0008\u000a-\u001f\u007f-\u009f\u2028\u2029\ufeff\ud800-\udfff]/u
 
 /** @param {string} s without the spaces around it, which here are only what YAML takes for spaces */
-export const bare = (s) => s.replace(/^[ \t]+|[ \t]+$/g, '')
+export function bare(s) {
+  // One by one from both ends: an expression would begin anew at each space of a long gap in the middle.
+  let [a, z] = [0, s.length]
+  while (a < z && (s[a] === ' ' || s[a] === '\t')) a++
+  while (z > a && (s[z - 1] === ' ' || s[z - 1] === '\t')) z--
+  return s.slice(a, z)
+}
 
 // ── Reading ──
 
@@ -100,8 +106,33 @@ class Bad extends Error {
   }
 }
 
-const KEY = /^("(?:[^"\\]|\\.)*"|'(?:[^']|'')*'|(?:[^\s#?:,[\]{}&*!|>'"%@`-]|[-?:](?=[^\s#]))(?:[^:#]|:(?=\S)|(?<=\S)#)*?)[ \t]*:(?=[ \t]|$)/
 const QUOTED = /^(?:"(?:[^"\\]|\\.)*"|'(?:[^']|'')*')/
+
+/**
+ * The name that a line begins with, and how long it is with its `:`; null when it is no `name: value`.
+ * @param {string} s @returns {{ key: string, length: number } | null}
+ */
+function headOf(s) {
+  const ends = (/** @type {number} */ n) => s[n] === undefined || s[n] === ' ' || s[n] === '\t'
+  if (/^["']/.test(s)) {
+    const [key] = QUOTED.exec(s) ?? []
+    if (key === undefined) return null
+    let n = key.length
+    while (s[n] === ' ' || s[n] === '\t') n++
+    return s[n] === ':' && ends(n + 1) ? { key, length: n + 1 } : null
+  }
+  // Three dashes or dots and a space begin or end a whole document.
+  if (!/^(?:[^\s#?:,[\]{}&*!|>'"%@`-]|[-?:](?=[^\s#]))/.test(s) || /^(?:---|\.\.\.)[ \t]/.test(s)) return null
+  for (let n = s.indexOf(':', 1); n > 0; n = s.indexOf(':', n + 1)) {
+    if (!ends(n + 1)) {
+      if (/\s/.test(s.charAt(n + 1))) return null
+      continue
+    }
+    const key = bare(s.slice(0, n))
+    return /\s#/.test(key) ? null : { key, length: n + 1 }
+  }
+  return null
+}
 
 /** What is in the quotes; null when a field cannot hold it. @param {string} s */
 function unquoted(s) {
@@ -189,7 +220,7 @@ function block(lines) {
     if (items.length === 0) lead = before
     const item = bare(text.slice(before.length))
     // Names of their own, or a list, below the `-`.
-    if (KEY.test(item) || (/:(?:[ \t]|$)/.test(item) && !/^["']/.test(item))) return null
+    if (headOf(item) !== null || (/:(?:[ \t]|$)/.test(item) && !/^["']/.test(item))) return null
     // Its quote may be closed on a line below.
     if (/^["']/.test(item) && !closes(item) && closes([item, ...lines.slice(n + 1).map((l) => l.text)].join('\n'))) return null
     const one = scalar(item, from)
@@ -231,6 +262,9 @@ export function read(text) {
   }
 }
 
+/** The start of such a text, as all of a value, or behind a name or a `-`. */
+const KEEPS = /(?:^|[-:][ \t]+)(?:[&!]\S*[ \t]+)*[|>](?:\d\+|\+\d?)(?:[ \t]+#.*)?$/
+
 /** @param {Line[]} lines @returns {Row[]} */
 function rowsOf(lines) {
   /** @type {Row[]} */
@@ -257,10 +291,11 @@ function rowsOf(lines) {
     }
     if (/^ *\t/.test(text)) throw new Bad(from, 'it starts with a tab. YAML takes spaces only')
     if (text.startsWith(' ')) throw new Bad(from, 'it is indented and belongs to nothing above it')
-    const [head, key = ''] = KEY.exec(text) ?? []
+    const head = headOf(text)
+    const key = head?.key ?? ''
     const v = bare(text.slice(head?.length ?? 0))
     // The lines below that are a part of it: those further in, and the items of a list that begin where the name does.
-    const mine = (/** @type {string} */ s) => /^[ \t]+[^\s#]/.test(s) || (/^(?:#|$)/.test(v) && head !== undefined && /^-(?:[ \t]|$)/.test(s))
+    const mine = (/** @type {string} */ s) => /^[ \t]+[^\s#]/.test(s) || (/^(?:#|$)/.test(v) && head !== null && /^-(?:[ \t]|$)/.test(s))
     const deep = /^[|>]/.test(v) || (/^(?:[&!]\S*[ \t]+)+[|>]/.test(v))
     let j = i + 1
     for (let k = j; k < lines.length; k++) {
@@ -268,10 +303,14 @@ function rowsOf(lines) {
       if (mine(s) || (deep && /^[ \t]+\S/.test(s))) j = k + 1
       else if (bare(s) !== '' && !/^[ \t]*#/.test(s)) break
     }
+    // A text that keeps the empty lines below it (`|+`): they are what it says.
+    if ([v, ...lines.slice(i + 1, j).map((l) => bare(l.text))].some((s) => KEEPS.test(s))) {
+      while (j < lines.length && bare(/** @type {Line} */ (lines[j]).text) === '') j++
+    }
     const under = lines.slice(i + 1, j)
     row.to = /** @type {Line} */ (lines[j - 1]).to
     i = j
-    if (head === undefined) {
+    if (head === null) {
       // YAML has more ways to begin a line: an anchor, a tag, `? `, names in braces. They have no name that a row could show.
       if (!/^(?:[&!*{]|\?(?:[ \t]|$))/.test(text)) throw new Bad(from, 'it is not “name: value”')
       rows.push({ ...row, value: written(under, text) })
@@ -297,7 +336,7 @@ function valueOf(v, at, under, deep) {
     const words = !/^["'[{|>&*!#]/.test(v)
     const tab = words ? under.find((l) => /^ *\t/.test(l.text) && bare(l.text) !== '') : undefined
     if (tab !== undefined) throw new Bad(tab.from, 'it starts with a tab. YAML takes spaces only')
-    const deeper = words && v !== '' ? under.find((l) => KEY.test(bare(l.text))) : undefined
+    const deeper = words && v !== '' ? under.find((l) => headOf(bare(l.text)) !== null) : undefined
     if (deeper !== undefined) throw new Bad(deeper.from, 'it is indented and belongs to nothing above it')
     if (!deep && /^["'[{]/.test(v) && !closes([v, ...under.map((l) => l.text)].join('\n'))) {
       throw new Bad(at, /^["']/.test(v) ? `a quote ${v.charAt(0)} is opened and not closed`
@@ -345,13 +384,16 @@ export function yaml(text, { quote = '', inFlow = false, was } = {}) {
 /** What is typed into a property that has nothing yet: a number is a number then, and a date a date. @param {string} text */
 export function typed(text) {
   const s = bare(oneLine(text))
-  return ['text', 'empty'].includes(guess(s)) ? yaml(s) : s
+  return ['text', 'empty', 'link'].includes(guess(s)) ? yaml(s) : s
 }
 
-/** @param {string} name */
+/** So long a name may be. YAML takes no more than 1,024 letters, with the quotes and what stands for a letter in them. */
+export const LONGEST = 200
+
+/** A name that would be a number, a date or yes to somebody is a name in quotes. @param {string} name */
 export function keyOf(name) {
   const s = oneLine(name)
-  return KEY.exec(`${s}: x`)?.[1] === s && !/^(?:["']|<<$|~$|---|\.\.\.$)|:$/.test(s) && !HIDDEN.test(s) ? s : JSON.stringify(s)
+  return headOf(`${s}: x`)?.key === s && other(s) === '' && !/^(?:["']|---|\.\.\.$)|:$/.test(s) && !HIDDEN.test(s) ? s : JSON.stringify(s)
 }
 
 /** What a row says as text: of a list its values. @param {Row} row */
@@ -375,7 +417,7 @@ export function as(row, type) {
 // ── Acts: what each changes in the text, and nothing else ──
 
 /** Only what is another one: what is around it stays, with the notes on it. @param {string} text @param {Span} at @param {string} now */
-function only(text, { from, to }, now) {
+export function only(text, { from, to }, now) {
   const was = text.slice(from, to)
   const most = Math.min(was.length, now.length)
   let a = 0
@@ -390,7 +432,11 @@ export function setValue(text, row, now) {
   const { colon, at, type, style } = row
   // Of a list with an item a line all of them go.
   if (type === 'list' && style === 'block') return [{ from: colon, to: row.to, insert: now === '' ? '' : ` ${now}` }]
-  if (now === '') return at.to > colon ? [{ from: colon, to: at.to, insert: '' }] : []
+  // The one space that each row has before its value goes along; others are the person's.
+  if (now === '') {
+    const from = at.from === colon + 1 && text[colon] === ' ' ? colon : at.from
+    return at.to > at.from ? [{ from, to: at.to, insert: '' }] : []
+  }
   if (at.to > at.from) return only(text, at, now)
   // After a `name:` that has nothing the spaces are at the end of a line, where nobody sees them.
   return text[colon] === ' ' ? [{ from: colon + 1, to: colon + 1, insert: now }] : [{ from: colon, to: colon, insert: ` ${now}` }]
@@ -421,6 +467,9 @@ export function dropItem(text, row, n) {
   if (item === undefined) return []
   if (style === 'flow') {
     if (after !== undefined) return [{ from: item.from, to: after.from, insert: '' }]
+    // A comma may stand behind the last one, and never alone.
+    const comma = text.indexOf(',', item.to)
+    if (before === undefined && comma >= 0 && comma < row.at.to) return [{ from: item.from, to: comma + 1, insert: '' }]
     return [{ from: before?.to ?? item.from, to: item.to, insert: '' }]
   }
   if (items.length === 1) return setValue(text, row, '[]')
@@ -451,10 +500,16 @@ export function move(text, { rows }, from, to) {
  * @param {string} text all up to the end of the second `---` @param {Read} read @param {number} n @param {boolean} more a line is below it
  * @returns {Change[]}
  */
-export function remove(text, { rows, end }, n, more) {
+export function remove(text, { rows, end, inner }, n, more) {
   const row = rows[n]
   if (row === undefined) return []
-  return [rows.length === 1 ? { from: 0, to: more ? end + 1 : end, insert: '' } : { from: row.from, to: row.to + 1, insert: '' }]
+  if (rows.length === 1) return [{ from: 0, to: more ? end + 1 : end, insert: '' }]
+  let to = row.to + 1
+  // An empty line below the `---` with no name after it is a rule and some text, and no properties (`endIn`, ../live/lines.js).
+  if (row.from === inner.from && rows.every((r) => r === row || r.name === '')) {
+    for (let next = text.indexOf('\n', to); next >= 0 && bare(text.slice(to, next)) === ''; next = text.indexOf('\n', to)) to = next + 1
+  }
+  return [{ from: row.from, to, insert: '' }]
 }
 
 /**

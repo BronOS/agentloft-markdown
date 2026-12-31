@@ -2,6 +2,7 @@
 
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
+import { after, idOf, whatBreaks } from '../view/properties/check.js'
 import {
   add, addItems, as, dropItem, isDate, isTime, keyOf, move, read, remove, rename, setList, setValue, typed, yaml,
 } from '../view/properties/yaml.js'
@@ -57,7 +58,9 @@ test('names', () => {
   ]) assert.equal(row(line).name, name, line)
   for (const [name, key] of [
     ['a', 'a'], ['a b', 'a b'], ['a: b', '"a: b"'], ['a:', '"a:"'], ['# a', '"# a"'], ['a # b', '"a # b"'], ['[a]', '"[a]"'], ['"a"', '"\\"a\\""'],
-    ['- a', '"- a"'], ['? a', '"? a"'], ['a:b', 'a:b'], ['a#b', 'a#b'], ['---', '"---"'], ['<<', '"<<"'], ['*a', '"*a"'], ['a\nb', 'a b'],
+    ['- a', '"- a"'], ['? a', '"? a"'], ['a:b', 'a:b'], ['a#b', 'a#b'], ['---', '"---"'],
+    ['... x', '"... x"'], ['<<', '"<<"'], ['True', '"True"'], ['null', '"null"'], ['12', '"12"'], ['on', '"on"'],
+    ['*a', '"*a"'], ['a\nb', 'a b'],
   ]) {
     assert.equal(keyOf(name), key)
     assert.equal(row(`${key}: x`).name, name.replace('\n', ' '))
@@ -148,7 +151,7 @@ test('an act changes only its own letters', () => {
   const { rows } = read(text)
   const now = (changes) => apply(text, changes)
   assert.equal(now(setValue(text, rows[0], 'two')), text.replace('one', 'two'))
-  assert.equal(now(setValue(text, rows[0], '')), text.replace('   one', ''))
+  assert.equal(now(setValue(text, rows[0], '')), text.replace('one', ''))
   assert.equal(now(setValue(text, rows[3], '3')), text.replace('e:', 'e: 3'))
   assert.equal(now(setValue(text, rows[2], '"p, q"')), text.replace('d:\n  -   p\n  -   q', 'd: "p, q"'))
   assert.equal(now(setList(text, rows[0], ['x', '3'])), text.replace('a:   one  ', 'a:\n  - x\n  - "3"'))
@@ -183,6 +186,74 @@ test('rows go, come and move with their lines', () => {
   assert.equal(apply('---\n\nText', add(null, 'a', true).changes), '---\na:\n---\n\nText')
 })
 
+test('the last value goes with the comma behind it', () => {
+  for (const [line, now] of [['a: [x, ]', 'a: [ ]'], ['a: [ x ]', 'a: [  ]'], ['a: ["x" ,]', 'a: []']]) {
+    const text = of(line)
+    assert.equal(apply(text, dropItem(text, read(text).rows[0], 0)), of(now))
+  }
+  const text = of('a: [x, y, ]')
+  assert.equal(apply(text, dropItem(text, read(text).rows[0], 1)), of('a: [x, ]'))
+})
+
+test('clearing a value leaves the spaces around it, but for the one that every row has', () => {
+  for (const [line, now] of [['a: x', 'a:'], ['a: \t x\t  ', 'a: \t \t  '], ['a: x  ', 'a:  ']]) {
+    const text = of(line)
+    assert.equal(apply(text, setValue(text, read(text).rows[0], '')), of(now))
+    assert.equal(row(now).type, 'empty')
+  }
+})
+
+test('empty lines that a text keeps are a part of its row', () => {
+  const text = of('first: |+', '  first', '', '', 'b: 1')
+  const all = read(text)
+  const now = apply(text, move(text, all, 0, 2))
+  assert.equal(now, of('b: 1', 'first: |+', '  first', '', ''))
+  assert.equal(whatBreaks(text, now, new Set()), null)
+  // Of any other the empty lines stay where they are.
+  const plain = of('first: |', '  first', '', 'b: 1')
+  assert.equal(apply(plain, move(plain, read(plain), 0, 2)), of('', 'b: 1', 'first: |', '  first'))
+})
+
+test('what would change another property is found before it is written', () => {
+  const breaks = (/** @type {string} */ text, /** @type {any[]} */ changes, /** @type {string[]} */ ...mine) =>
+    whatBreaks(text, after(text, changes), new Set(mine))
+  const alias = of('first: &shared stable', 'second: *shared', 'third: 1')
+  const all = read(alias)
+  assert.equal(breaks(alias, move(alias, all, 0, 2)), 'second')
+  assert.equal(breaks(alias, move(alias, all, 1, 0)), 'second')
+  assert.equal(breaks(alias, remove(alias, all, 0, false), 'first'), 'second')
+  assert.equal(breaks(alias, move(alias, all, 2, 0)), null)
+  // The same name twice: each stands for the one before it.
+  const twice = of('a: &k 1', 'b: *k', 'c: &k 2')
+  assert.equal(breaks(twice, move(twice, read(twice), 2, 1)), 'b')
+  // Stars and signs in words are none.
+  const words = of('a: |', '  *much* & more', 'b: 1', 'c: "&k"', 'd: x *k')
+  assert.equal(breaks(words, move(words, read(words), 0, 3)), null)
+  // A row between a text that keeps its empty lines and some empty lines.
+  const lines = of('a: |+', '  x', 'b: 1', '', 'c: 2')
+  assert.equal(breaks(lines, remove(lines, read(lines), 1, false), 'b'), 'a')
+})
+
+test('an empty line is not left as the first one when no name follows', () => {
+  const text = of('a: 1', '', '# c')
+  assert.equal(apply(text, remove(text, read(text), 0, false)), of('# c'))
+})
+
+test('a long line is read at once', () => {
+  const gap = ' '.repeat(40_000)
+  const text = of(`a: b${gap}c`, `b: "x${gap}y"`, 'c:', `  - x${gap}y`, 'd: x',
+    `  go${gap}on`, `e${gap}: 1`, `f: [x${gap}y]`, `g: ${'1_'.repeat(20_000)}x`)
+  const began = performance.now()
+  const all = read(text)
+  assert.equal(all.wrong, null)
+  assert.equal(all.rows.length, 7)
+  yaml(all.rows[6].value)
+  yaml(`a${gap}b`)
+  typed(`a${gap}b`)
+  keyOf(`a${gap}b`)
+  assert.ok(performance.now() - began < 200, `${performance.now() - began} ms`)
+})
+
 /** The same numbers each time. @param {number} seed */
 const dice = (seed) => (/** @type {number} */ n) => {
   seed = (seed * 1103515245 + 12345) % 2147483648
@@ -194,9 +265,11 @@ test('whatever is done, in whatever order, every other line keeps all its letter
     ['x: in progress'], ['x:   3  '], ['x: "a: b"'], ["x: 'it''s'"], ['x: [a,  "b, c" , d]'], ['x:', '  - a', '', '  -  "b: c"  '], ['x:', '- a', '- b'], ['x:'],
     ['x: []'], ['x: true'], ['x: 2026-12-29'], ['x: 2026-12-29 10:00'], ['x: https://x.example/#a'], ['# a comment '], [''], ['x: 3 # days'],
     ['x: |', '  text', '', '   more  '], ['x:', '    version: 2', '    # why', '    steps: [a]'], ['x: &k v'], ['x: 12:30'], ['x: ~'],
+    ['x: [a, ]'], ['x: |+', '  kept', '', ''], ['x: *k'], ['x: [*k]'],
   ]
   const WORDS = ['', 'a', 'b: c', '3', '007', 'yes', 'null', '# x', "it's \"so\"", '2026-01-01', ' x ', '[z]', 'ü, ö', '- d', 'x:', 'tab\there', 'back\\slash']
-  for (let seed = 1; seed <= 400; seed++) {
+  let [acts, refused] = [0, 0]
+  for (let seed = 1; seed <= 2000; seed++) {
     const roll = dice(seed)
     const pick = (/** @type {any[]} */ all) => all[roll(all.length)]
     let text = of(...Array.from({ length: 1 + roll(8) }, (_, n) => pick(KINDS).map((l) => l.replace('x', `name ${n}`))).flat())
@@ -231,6 +304,14 @@ test('whatever is done, in whatever order, every other line keeps all its letter
       else if (act === 6 && !taken && word !== '') changes = add(was, word).changes
       else if (act === 7 && r !== undefined && r.name !== '' && !taken && word !== '') changes = rename(text, r, word)
       const now = apply(text, changes)
+      const mine = r === undefined ? [] : [act === 6 || act === 4 ? '' : idOf(text, r)]
+      acts++
+      // Only for a row that others lean on, and beside a text that keeps its empty lines.
+      if (whatBreaks(text, now, new Set([...mine, ...(act >= 6 ? [word.replace(/\n/g, ' ')] : [])])) !== null) {
+        assert.ok(act === 4 || act === 5 || act === 7, `act ${act}:\n${text}\n→\n${now}`)
+        refused++
+        continue
+      }
       const is = read(now)
       const what = `seed ${seed}, step ${step}, act ${act} (${word}):\n${text}\n→\n${now}`
       assert.equal(is.wrong, null, what)
@@ -253,4 +334,5 @@ test('whatever is done, in whatever order, every other line keeps all its letter
       text = now
     }
   }
+  assert.ok(refused > 0 && refused < acts / 20, `${refused} of ${acts} acts were refused`)
 })
