@@ -18,12 +18,21 @@ registerHooks({
   },
 })
 
-/** The state of an editor with a Markdown text, parsed to its end. @param {string} doc */
+/** So long a text may take on the busiest computer, in milliseconds. */
+const MOST = 60_000
+
+/** The state of an editor with a Markdown text, parsed to its end however busy the computer is. @param {string} doc */
 export async function stateOf(doc, extensions = []) {
   const sdk = await import('/sdk/1/editor.js')
   const language = readdirSync(join(SDK, 'editor')).find((f) => /^markdown-\w+\.js$/.test(f))
   const { markdown } = await import(`/sdk/1/editor/${language}`)
   const state = sdk.state.EditorState.create({ doc, extensions: [extensions, markdown([])] })
-  sdk.language.ensureSyntaxTree(state, doc.length, 10_000)
-  return state
+  const end = performance.now() + MOST
+  while (sdk.language.ensureSyntaxTree(state, doc.length, 1000) === null) {
+    if (performance.now() > end) throw new Error(`the parser did not come to the end of a text of ${doc.length} characters`)
+  }
+  // A state keeps the tree that it was made with, as far as that came in 20 ms. The next one has what the parser knows by now.
+  const read = state.update({}).state
+  if (sdk.language.syntaxTree(read).length < doc.length) throw new Error('the state has no tree of all of its text')
+  return read
 }

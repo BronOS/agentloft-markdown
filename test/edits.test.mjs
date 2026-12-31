@@ -403,6 +403,19 @@ test('the lines alone give the same table as the parser', async () => {
   assert.equal(readLines(state, table.rows[1].from, table.to), null)
 })
 
+test('a busy computer changes nothing: a text is read to its end, and a header still makes its table', async (t) => {
+  const { now } = Date
+  let late = 0
+  t.after(() => { Date.now = now })
+  // Each time the parser looks at the clock 25 ms went by: more than a new state gives it.
+  Date.now = () => now() + (late += 25)
+  const { state, table } = await read('Words\n\n| a | b |\n|---|---|\n| c | d |\n')
+  assert.equal(table?.rows.length, 2)
+  const text = 'Words\n\n| a | b |'
+  assert.equal(syntaxTree(state).length, state.doc.length)
+  assert.notDeepEqual(tableFromHeader(await stateOf(text), text.length), [])
+})
+
 test('a text that is typed at the place of any cell is that cell’s, with what comes around it', async () => {
   for (let seed = 1; seed <= 4000; seed++) {
     const luck = chance(seed * 15_485_863)

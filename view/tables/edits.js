@@ -615,6 +615,12 @@ function indent(state, table, row) {
 
 /** How long the key that makes a table may wait for the parser, in milliseconds. */
 const PARSE_MS = 200
+/**
+ * The state with what the parser finds up to `to`; null when it takes too long. A state keeps the tree that it was made with, which ends
+ * early on a busy computer: only the next one has the rest.
+ * @param {State} state @param {number} to @returns {State | null}
+ */
+export const parsedTo = (state, to) => (ensureSyntaxTree(state, to, PARSE_MS) === null ? null : state.update({ filter: false }).state)
 /** A pipe that is not written with a `\`. */
 const PIPE = /^(?:[^\\|]|\\[^])*\|/
 
@@ -653,7 +659,8 @@ export function tableFromHeader(state, pos) {
   // It knows best: four spaces before the row make none either.
   const then = state.update({ changes, filter: false })
   const made = then.changes.mapPos(row.from, 1)
-  if (ensureSyntaxTree(then.state, then.changes.mapPos(line.to, 1), PARSE_MS) !== null && tableAt(then.state, made) === null) return []
+  const parsed = parsedTo(then.state, then.changes.mapPos(line.to, 1))
+  if (parsed !== null && tableAt(parsed, made) === null) return []
   return changes
 }
 
