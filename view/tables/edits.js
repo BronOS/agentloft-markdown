@@ -6,7 +6,7 @@
 
 import * as sdk from '/sdk/1/editor.js'
 
-const { syntaxTree } = sdk.language
+const { ensureSyntaxTree, syntaxTree } = sdk.language
 const { countColumn } = sdk.state
 
 /** @typedef {import('../live/lines.js').State} State */
@@ -170,12 +170,17 @@ const slotsOf = ({ cells, open, close }) => cells.map((c, i) => ({
  */
 function lifted(row, slot) {
   /** @param {Part[]} parts */
-  const say = (parts) => parts.map((p) => (typeof p === 'string' ? p : row.text.slice(p.from - row.from, p.to - row.from)))
+  const say = (parts) => [said(row, parts)]
   return { lead: slot.lead && say(slot.lead), text: say(slot.text), trail: slot.trail && say(slot.trail), pipe: [], says: slot.says }
 }
 
+/** @param {Row} row @param {Part[]} parts */
+const said = (row, parts) => parts.map((p) => (typeof p === 'string' ? p : row.text.slice(p.from - row.from, p.to - row.from))).join('')
+
 /** Words that may begin a line without a pipe before them: they make no list, heading, quote, rule or anything else that ends a table. */
 const PLAIN = /^(?:\p{L}|\d+(?![\d.)])|\*\*[^*\s]|__[^_\s]|`(?!``)|\[(?![ xX]\](?:\s|$)|!|[^\]]*\]:))/u
+/** A mark that begins a list or a heading once a space follows it: `1.|x` is a row, and `1. |x` is none. */
+const BARE = /^(?:#{1,6}|[-+*]|\d{1,9}[.)])$/
 /** The same for the first of the dashes: a single one makes a list. */
 const DASHES = /^:?--|^:-/
 
@@ -192,7 +197,9 @@ function write(row, slots, { whole = false, dashes = false, open = row.open, clo
   // A row's own first words may stay without a pipe, but not when the row has no other: `===` alone makes a heading.
   const alone = whole && all.length === 1
   const begins = first?.lead !== null || (all.length === 1 && row.cells.length > 1)
-  const opened = open || alone || first?.says === '' || (begins && !(dashes ? DASHES : PLAIN).test(first?.says ?? ''))
+  // Its last cell has no space after it, and a mark alone in a line below another one begins nothing.
+  const spaced = (all.length > 1 || close) && BARE.test(first?.says ?? '') && /^[ \t]/.test(said(row, first?.trail ?? [' ']))
+  const opened = open || alone || spaced || first?.says === '' || (begins && !(dashes ? DASHES : PLAIN).test(first?.says ?? ''))
   const closed = close || alone || last?.says === ''
   const bar = row.from + row.text.indexOf('|')
   /** @type {Part[]} */
@@ -272,15 +279,14 @@ export function setCell(table, r, c, text) {
 const lineAbove = (table, r) => (r < 1 ? table.rule : table.rows[r] ?? table.rule)
 
 /**
- * A line of its own that becomes the row `at`. Between two rows it goes to the start of the lower one, so that each line keeps its own end
- * in a file that mixes them.
- * @param {Table} table @param {number} at @param {string} text @returns {Change}
+ * A line of its own that becomes the row `at`. It goes to the start of the line below it, and not to the end of the one above: so each
+ * line that is there keeps its own end in a file that mixes them. The new one has the end that most lines of the file have, also when it is
+ * a row that was elsewhere.
+ * @param {State} state @param {Table} table @param {number} at @param {string} text @returns {Change}
  */
-function lineIn(table, at, text) {
-  const below = table.rows[at]
-  if (below !== undefined) return { from: below.start, to: below.start, insert: `${text}\n` }
+function lineIn({ doc }, table, at, text) {
   const { to } = lineAbove(table, at - 1)
-  return { from: to, to, insert: `\n${text}` }
+  return to < doc.length ? { from: to + 1, to: to + 1, insert: `${text}\n` } : { from: to, to, insert: `\n${text}` }
 }
 
 /** The line of a row away. @param {State} state @param {Table} table @param {number} r @returns {Change} */
@@ -298,7 +304,7 @@ const before = ({ doc }, row) => doc.sliceString(row.start, row.from)
  */
 export function addRow(state, table, at) {
   if (at < 1 || at > table.rows.length) return []
-  return [lineIn(table, at, `${before(state, lineAbove(table, at - 1))}|${'  |'.repeat(table.width)}`)]
+  return [lineIn(state, table, at, `${before(state, lineAbove(table, at - 1))}|${'  |'.repeat(table.width)}`)]
 }
 
 /** The header stays: without it there is no table. @param {State} state @param {Table} table @param {number} r @returns {Change[]} */
@@ -313,7 +319,7 @@ export function deleteRow(state, table, r) {
 export function moveRow(state, table, r, to) {
   const row = table.rows[r]
   if (row === undefined || r < 1 || to < 1 || to >= table.rows.length || r === to) return []
-  const into = lineIn(table, to > r ? to + 1 : to, state.doc.sliceString(row.start, row.to))
+  const into = lineIn(state, table, to > r ? to + 1 : to, state.doc.sliceString(row.start, row.to))
   return [into, lineOut(state, table, r)].toSorted((a, b) => a.from - b.from)
 }
 
@@ -427,7 +433,9 @@ export function lineUp(state, table) {
   const words = all.filter((l) => !l.dashes)
   const columns = Array.from({ length: table.width }, (_, c) => Math.max(3, ...words.map(({ row }) => widthOf(row.cells[c]?.text ?? ''))))
   // One row with an outer pipe, and all have it.
-  const [open, close] = [all.some(({ row }) => row.open), all.some(({ row }) => row.close)]
+  const close = all.some(({ row }) => row.close)
+  // So also when a first word may have no space after it without one.
+  const open = all.some(({ row }) => row.open) || words.some(({ row }) => (row.cells.length > 1 || close) && BARE.test(row.cells[0]?.text ?? ''))
   return all.flatMap(({ row, whole, dashes }) => {
     const slots = slotsOf(row)
     while (close && slots.length < table.width) slots.push(fresh())
@@ -472,6 +480,11 @@ function indent(state, table, row) {
 
 // ── New tables ──
 
+/** How long the key that makes a table may wait for the parser, in milliseconds. */
+const PARSE_MS = 200
+/** A pipe that is not written with a `\`. */
+const PIPE = /^(?:[^\\|]|\\[^])*\|/
+
 /**
  * The lines below a header row (`| Name | Status |`) that somebody wrote: the dashes and an empty row. `[]` when the line at `pos` is no
  * such row, or has them already.
@@ -498,7 +511,17 @@ export function tableFromHeader(state, pos) {
   // Rows that are there already become the table's. Any other text right below would become a row of it, so an empty line comes between.
   const rows = next !== null && /^[\s>]*\|/.test(next.text)
   if (!rows) insert += `\n${lead}|${'  |'.repeat(row.cells.length)}${next === null ? '' : `\n${lead.trimEnd()}`}`
-  return [{ from: line.to, to: line.to, insert }]
+  /** @type {Change[]} */
+  const changes = [{ from: line.to, to: line.to, insert }]
+  // The parser begins no table in a paragraph that has a pipe already.
+  if (node.from < line.from && PIPE.test(doc.sliceString(node.from, line.from))) {
+    changes.unshift({ from: line.from, to: line.from, insert: `${lead.trimEnd()}\n` })
+  }
+  // It knows best: four spaces before the row make none either.
+  const then = state.update({ changes, filter: false })
+  const made = then.changes.mapPos(row.from, 1)
+  if (ensureSyntaxTree(then.state, then.changes.mapPos(line.to, 1), PARSE_MS) !== null && tableAt(then.state, made) === null) return []
+  return changes
 }
 
 /**

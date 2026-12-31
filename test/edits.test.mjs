@@ -200,6 +200,19 @@ test('a table is lined up: wide letters take two places, those without a width n
   ].join('\n'))
 })
 
+test('a first word that begins a list or a heading with a space after it gets a pipe before it', async () => {
+  const line = (t, s) => lineUp(s, t)
+  assert.equal(await after('#|Name\n-|-\n1|foo', line), '| #   | Name\n| --- | ----\n| 1   | foo')
+  for (const mark of ['1.', '1)', '+', '-', '*', '##']) {
+    const text = `Rank|b\n-|-\n${mark}|x\ny|z`
+    assert.deepEqual(await cells(await after(text, line)), [['Rank', 'b'], [mark, 'x'], ['y', 'z']], mark)
+    const short = `a | b\n--- | ---\n${mark}`
+    // `-` alone below the dashes is a list already.
+    if ((await read(short)).table?.rows.length !== 2) continue
+    assert.equal(await after(short, (t) => setCell(t, 1, 1, 'x')), short.replace(/.*$/, `| ${mark} | x`), mark)
+  }
+})
+
 test('lined up without outer pipes, in a quote and in a list', async () => {
   const line = (t, s) => lineUp(s, t)
   assert.equal(await after('a|b\n-|-\nlong|c\nd', line), 'a    | b\n---- | ---\nlong | c\nd')
@@ -222,6 +235,10 @@ test('a header row makes a table', async () => {
   assert.equal(await made('| Name | Status |^'), '| Name | Status |\n|---|---|\n|  |  |')
   assert.equal(await made('text\n| a |^\n\nend'), 'text\n| a |\n|---|\n|  |\n\nend')
   assert.equal(await made('> 1. | a \\| b | `c` |^'), '> 1. | a \\| b | `c` |\n>    |---|---|\n>    |  |  |')
+  // The parser begins no table below a pipe of the same paragraph.
+  assert.equal(await made('use `a|b` so:\n| Name |^'), 'use `a|b` so:\n\n| Name |\n|---|\n|  |')
+  assert.equal(await made('> | x |\n> | a |^'), '> | x |\n>\n> | a |\n> |---|\n> |  |')
+  assert.equal(await made('a \\| b\n| a |^'), 'a \\| b\n| a |\n|---|\n|  |')
   // The text below stays out of the table, and rows below are its own.
   assert.equal(await made('> | a |^\n> text'), '> | a |\n> |---|\n> |  |\n>\n> text')
   assert.equal(await made('| a |^\n| b |'), '| a |\n|---|\n| b |')
@@ -229,7 +246,7 @@ test('a header row makes a table', async () => {
   for (const text of texts) assert.deepEqual(await cells(text), [['a'], ['']])
   for (const not of [
     'a | b^', '| a^', 'or | a |^', '||^ x', '|^', 'text^', '```\n| a |^\n```', '| a |^\n|---|', '| a | b |^\n|---|', '# | a |^',
-    '| a |^\n---',
+    '| a |^\n---', 'text\n    | a |^',
   ]) {
     assert.equal(await made(not), not.replace('^', ''), not)
   }
@@ -255,7 +272,7 @@ function chance(seed) {
 }
 const WORDS = [
   '', '', 'a', 'b c', 'x\\|y', '`p\\|q`', '- l', '1. n', '# h', '> q', '**b**', '表', '🙂', 'e\\\\', 'end\\', '<br>', '[l](u)',
-  '---', '===', '~~~', '\\|', '+ x', '[ ] t', '[!NOTE]', '***',
+  '---', '===', '~~~', '\\|', '+ x', '[ ] t', '[!NOTE]', '***', '1.', '2)', '#', '-', '+',
 ]
 /** What stands before the header, and before the other lines. */
 const BOXES = [['', ''], ['> ', '> '], ['>', '> '], ['- ', '  '], ['> - ', '>   '], ['12. ', '    '], ['  ', ' '], ['text\n', '']]
@@ -355,6 +372,8 @@ test('any edit of any table gives a table with the cells one expects, and leaves
     }))
     for (const { from, to, insert } of changes) {
       for (const [a, b] of kept) assert.ok(to <= a || from >= b, `${said}\n${from}-${to} is in ${a}-${b}`)
+      // Each line that stays keeps its own end, which the editor knows by its place: a new line goes in after it.
+      assert.ok(!insert.includes('\n') || from === state.doc.lineAt(from).from || from === state.doc.length, `a line's end: ${said}`)
       assert.notEqual(state.sliceDoc(from, to), insert, `a change that changes nothing: ${said}`)
     }
     if (name === 'lineUp') {

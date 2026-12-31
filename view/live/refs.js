@@ -89,7 +89,10 @@ export function addressOf(state, node) {
   const at = (url, bare) => (url ? { text: state.sliceDoc(url.from, url.to), from: url.from, to: url.to, bare } : null)
   if (node.name === 'URL' || node.name === 'Autolink') {
     // Among the words of a link it is words, and one click has one address: `[https://one.example](https://other.example)`.
-    for (let n = node.parent; n !== null; n = n.parent) if (/^(?:Link|Image|Autolink|LinkReference)$/.test(n.name)) return null
+    // The parser takes any brackets for a link, also `[see https://one.example]`, which goes nowhere itself.
+    for (let n = node.parent; n !== null; n = n.parent) {
+      if (/^(?:Image|Autolink|LinkReference)$/.test(n.name) || (n.name === 'Link' && addressOf(state, n) !== null)) return null
+    }
     return at(node.name === 'URL' ? node : node.getChild('URL'), true)
   }
   if (node.name !== 'Link' && node.name !== 'Image') return null

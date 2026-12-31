@@ -161,6 +161,10 @@ test('an address is the link’s own, whatever address is among its words', asyn
     '[<https://bank.example/>](https://other.example/x)': 'https://other.example/x', '[<me@bank.example>](evil.md)': 'evil.md',
     '![<https://c.example>](c.png)': 'c.png',
   })
+  // Brackets that go nowhere are no link: the address in them is one.
+  assert.deepEqual(await addresses('[docs: <https://a.example>] [https://b.example] [c https://c.example][id]\n\n[id]: d.md'), {
+    '<https://a.example>': 'https://a.example', 'https://b.example': 'https://b.example', '[c https://c.example][id]': 'd.md',
+  })
   const state = await stateOf('[https://bank.example](https://other.example)', refs)
   assert.equal(linkAt(state, 4, 1).address.text, 'https://other.example')
   assert.equal(linkAt(state, 4, 1).from, 0)
