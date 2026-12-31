@@ -212,6 +212,20 @@ test('a box is ticked by the keyboard: ⌘Enter on its line, or Space on the box
   expect(await doc.text()).toBe(`${before}\n`)
 })
 
+test('⌘Enter ticks the boxes of the lines that are selected, all of them and no other', async ({ doc, page }) => {
+  await doc.open('- [ ] one\n- [x] two\n- [ ] three\n')
+  // A triple click selects up to the start of the next line.
+  await page.getByText('two').click({ clickCount: 3 })
+  await doc.press('Mod+Enter')
+  expect(await doc.text()).toBe('- [ ] one\n- [ ] two\n- [ ] three\n')
+  // Further down than the parser has come by itself.
+  const many = Array.from({ length: 20_000 }, (_, i) => `- [ ] task number ${i}\n`).join('')
+  await doc.open(many)
+  await doc.at('task')
+  await doc.press('Mod+a', 'Mod+Enter')
+  expect(await doc.text()).toBe(many.replaceAll('[ ]', '[x]'))
+})
+
 test('a box is ticked in Reading too, by a click and by Space, and nothing else changes there', async ({ doc, page }) => {
   await doc.open(TASKS)
   await doc.at('last')

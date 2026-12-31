@@ -78,10 +78,12 @@ html, body { height: 100%; }
   .md-box + .cm-widgetBuffer, .cm-widgetBuffer:has(+ .md-box) { position: absolute; }
   .md-tail { color: var(--al-fg-subtle); }
 
-  /* Away: no room, no place to break the line, and nothing that is read out. Still as high as the words beside it, since the editor looks
-     for the place of a click among all that is as high as the mouse. */
-  .md-off, .md-off span { font-size: 0; white-space: nowrap; visibility: hidden; }
-  .md-off { padding-block: var(--size) calc(var(--size) * .3); }
+  /* Away: no room, no place to break the line, and nothing that is read out. Not quite nothing: of letters without any size Safari does not
+     say where they are, and the arrows then pass over a line that ends with them. In the middle of the line's height, and with an element
+     as high as the words, since the editor looks for the place of a click, and for the next line, by height. */
+  .md-off, .md-off span { font-size: .04px; letter-spacing: 0; white-space: nowrap; visibility: hidden; }
+  .md-off .md-none, .md-off .md-none span { font-size: 0; }
+  .md-off { vertical-align: calc(var(--size) * .35); padding-block: calc(var(--size) * .65); }
 
   /* Inside a line. Marks there do move the words, so they are small. */
   .md-mark {

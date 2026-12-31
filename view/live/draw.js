@@ -3,11 +3,12 @@
 
 import * as sdk from '/sdk/1/editor.js'
 import { drawLine, isTicked, propertiesEnd, readLine, tickAt } from './lines.js'
+import { atEdges } from './edges.js'
 import { drawMarks } from './marks.js'
 
 const { Annotation, EditorSelection, Facet, Prec, StateEffect } = sdk.state
 const { Decoration, EditorView, ViewPlugin, keymap } = sdk.view
-const { syntaxTree } = sdk.language
+const { forceParsing, syntaxTree } = sdk.language
 const { isolateHistory } = sdk.commands
 
 /** @typedef {import('./lines.js').State} State */
@@ -76,14 +77,20 @@ function tick(view, pos) {
   if (one !== null) change(view, [one])
 }
 
+/** How long the key may wait until the text is read as far as it is selected, in milliseconds. */
+const READ = 2000
+
 /** The key for it: all boxes of the selected lines are ticked, or none when all of them were. @param {View} view */
 function tickLines(view) {
+  if (view.state.readOnly) return false
+  // All of them or none: of a long selection a part would be ticked, and nobody would see that.
+  if (!forceParsing(view, Math.max(...view.state.selection.ranges.map((r) => r.to)), READ)) return true
   const { state } = view
-  if (state.readOnly) return false
   /** @type {Set<number>} */
   const boxes = new Set()
   for (const { from, to } of state.selection.ranges) {
-    for (let at = from; at <= to;) {
+    // Of a line at whose start the selection ends nothing is selected.
+    for (let at = from; at < to || at === from;) {
       const line = state.doc.lineAt(at)
       const { box } = readLine(state, line)
       if (box >= 0) boxes.add(box)
@@ -207,6 +214,7 @@ export const drawnText = [
   // Last of all, so around the colours of the SDK and not cut up by them: one mark is one element.
   Prec.lowest(drawing),
   wordOfFirst,
+  atEdges,
   EditorView.perLineTextDirection.of(true),
   keymap.of([{ key: 'Mod-Enter', run: tickLines }]),
 ]

@@ -51,6 +51,36 @@ const PIECES = {
 }
 
 /**
+ * The outer edge of the pieces that end at `pos` (`side` 1) or begin there (-1), when nothing but their hidden marks is on the way: in
+ * `**bold|**` the place after the last `*`. `pos` itself when there are none. `within`: `pos` is between the characters of a mark.
+ * @param {State} state @param {number} pos @param {-1 | 1} side @param {(from: number, to: number) => boolean} hidden
+ */
+export function outside(state, pos, side, hidden) {
+  const start = pos
+  /** @type {Piece[]} */
+  const around = []
+  syntaxTree(state).iterate({
+    from: pos,
+    to: pos,
+    enter(n) {
+      if (RAW.has(n.name)) return false
+      const piece = Object.hasOwn(PIECES, n.name) ? PIECES[n.name]?.(n.node, state) : null
+      if (piece && hidden(n.from, n.to)) around.push(piece)
+      return true
+    },
+  })
+  let within = false
+  // From the inside out.
+  for (const { marks } of around.reverse()) {
+    const [a, b] = marks.at(side > 0 ? -1 : 0) ?? [-1, -1]
+    if (side > 0 && a <= pos && pos < b) pos = b
+    if (side < 0 && a < pos && pos <= b) pos = a
+    within ||= a < start && start < b
+  }
+  return { pos, within }
+}
+
+/**
  * The pieces between `from` and `to`.
  * @param {State} state @param {number} from @param {number} to @param {Touched} touched
  * @param {(what: string, draw: () => Drawn[]) => Drawn[]} attempt draws one piece, or nothing of it when that fails
@@ -76,6 +106,8 @@ export function drawMarks(state, from, to, touched, attempt, pieces = PIECES) {
         const on = touched(n.from, n.to)
         // Hidden and still there: with something else in its place the words beside it could part at the end of a line.
         const drawn = piece.marks.map(([a, b]) => Decoration.mark({ class: on ? 'md-mark' : 'md-off' }).range(a, b))
+        // Hidden letters are not quite without width (`doc.css`), and an address has many: but for its last one they are.
+        if (!on) for (const [a, b] of piece.marks) if (b - a > 4) drawn.push(Decoration.mark({ class: 'md-none' }).range(a, b - 1))
         if (piece.name === '') return drawn
         const look = Decoration.mark({ class: on ? `${piece.name} md-on` : piece.name })
         for (let a = piece.from; a < piece.to;) {
