@@ -150,8 +150,19 @@ test('a row and a column take their notes along in agentloft’s list too, and a
   await expect(cell(page, 2, 1).locator('.al-note')).toHaveText('one second')
   // Both changed places, and neither is said to be gone.
   await expect(lines).toHaveText(['Line 9', 'Line 10'])
+  // The list goes by the lines, so the two change places there too, a moment later: a click before that may meet neither.
+  await expect(list(page).getByRole('button', { name: /^(?:.*)(?:one second|an hour)/ })).toHaveText([/an hour/, /one second/])
+  // It is shown for less than a second, which a look now and then may miss.
+  const flash = shown(page).locator('.md-around').evaluate((all) => new Promise((seen) => {
+    const look = () => {
+      const at = all.querySelector('.al-flash')
+      if (at) seen(`${(at.closest('tr') as HTMLTableRowElement).rowIndex}: ${at.textContent}`)
+    }
+    new MutationObserver(look).observe(all, { subtree: true, childList: true, attributes: true })
+    setTimeout(() => seen('never'), 8000)
+  }))
   await list(page).getByRole('button', { name: 'one second' }).click()
-  await expect(cell(page, 2, 1).locator('.al-flash')).toHaveText('one second')
+  expect(await flash).toBe('2: one second')
   await cell(page, 2, 0).click()
   await page.keyboard.press('ControlOrMeta+z')
   await expect(cell(page, 1, 1).locator('.al-note')).toHaveText('one second')
