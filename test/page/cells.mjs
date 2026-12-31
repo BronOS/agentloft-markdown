@@ -380,6 +380,33 @@ test('the own row goes on disk: the keys go to the text, and into nobody else’
   await expect(table(doc).locator('tr')).toHaveCount(2)
 })
 
+test('a row that goes on disk takes the keys with it, also where nothing but its words tells it from the next one', async ({ doc }) => {
+  const gone = async (text, r, c, disk) => {
+    await doc.open(text)
+    await cell(doc, r, c).click()
+    await doc.press('End')
+    await doc.disk(disk)
+    await expect(doc.page.locator('.md-table .cm-editor')).toHaveCount(0)
+    await doc.type('typed')
+    for (const line of disk.split('\n')) expect((await doc.text()).split('\n')).toContain(line)
+  }
+  const one = '| Tasks |\n|---|\n| first |\n| second |\n| third |\n'
+  await gone(`${one}\nText\n`, 1, 0, `${one.replace('| first |\n', '')}\nText\n`)
+  await gone(`${one}\nText\n`, 2, 0, `${one.replace('| second |\n', '')}\nText\n`)
+  // Nothing but the table: then nothing has the keys.
+  await gone(one.trimEnd(), 2, 0, one.trimEnd().replace('| second |\n', ''))
+  // The other cells are the same ones too, and here the letters of the cell are the same.
+  const two = '| a | b |\n|---|---|\n| x | 1 |\n| x | 2 |\n| y | 2 |\n'
+  await gone(`${two}\nText\n`, 1, 1, `${two.replace('| x | 1 |\n', '')}\nText\n`)
+  await gone(`${two}\nText\n`, 2, 1, `${two.replace('| x | 2 |\n', '')}\nText\n`)
+  // One that only changed is still open.
+  await doc.open(`${one}\nText\n`)
+  await cell(doc, 1, 0).click()
+  await doc.press('End')
+  await doc.disk(`${one.replace('first', 'second')}\nText\n`)
+  await isOn(doc, '1,0')
+})
+
 test('the table moves on disk, with text put above it', async ({ doc }) => {
   await doc.open(DOC)
   await end(doc, 1, 0)

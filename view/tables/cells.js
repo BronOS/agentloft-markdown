@@ -18,7 +18,7 @@ import { pastingIn } from '../paste.js'
 import { giveUp } from '../saving.js'
 import { heard } from '../there.js'
 import { drawAgain, drawCell, tdOf } from './drawn.js'
-import { addRow, around, endOf, fromSource, mended, sameCell } from './edits.js'
+import { addRow, around, cellAfter, endOf, fromSource, mended } from './edits.js'
 import { canType, chosen, foundAt, fromCell, heldIn, kept, placeAt, tableOf, tables } from './found.js'
 import { handlesOf, onHandle } from './handles.js'
 import { byHand, picked } from './picked.js'
@@ -191,33 +191,27 @@ class Cells {
     const was = foundAt(startState, on.from)
     const old = was && tableOf(startState, was)
     const [from, to] = [changes.mapPos(on.from, 1), changes.mapPos(on.to, -1)]
-    let place = placeAt(state, from)
     if (was === null || old === null) return void (on.gone = true)
     const touched = changes.touchesRange(on.from, on.to) !== false
-    const texts = (/** @type {import('./edits.js').Table} */ table, /** @type {number} */ r) =>
-      JSON.stringify(Array.from({ length: table.width }, (_, c) => (c === on.c ? '' : table.rows[r]?.cells[c]?.text ?? '')))
-    // Its row has the same other cells: it is where it was.
-    const here = place !== null && place.table.width === old.width && (on.missing || place.c === on.c)
-      && (place.r === 0) === (on.r === 0) && texts(place.table, place.r) === texts(old, on.r)
-    if (!here && touched) {
-      // It was written anew with what is around it. The table is the one at that place now, or the next one that has the cell.
-      const [a, b] = [changes.mapPos(was.from, -1), changes.mapPos(was.to, 1)]
-      place = null
-      for (const found of state.field(tables).list) {
-        if (found.from > b || found.to < a) continue
-        const table = tableOf(state, found)
-        const at = sameCell(old, on.r, on.c, table)
-        if (at === null) continue
-        place = { found, table, ...at, cell: table.rows[at.r]?.cells[at.c] }
-        break
-      }
+    const here = placeAt(state, from)
+    // It may be written anew with what is around it. The table is the one at that place now, or the next one that has the cell.
+    const [a, b] = [changes.mapPos(was.from, -1), changes.mapPos(was.to, 1)]
+    /** @type {{ table: import('./edits.js').Table, r: number, c: number } | null} */
+    let place = null
+    const others = state.field(tables).list.filter((f) => f !== here?.found && f.from <= b && f.to >= a)
+    for (const found of [...(here === null ? [] : [here.found]), ...others]) {
+      const table = tableOf(state, found)
+      const at = cellAfter(old, on.r, on.c, table, found === here?.found ? here : null, touched)
+      if (at === null) continue
+      place = { table, r: at.r, c: at.c }
+      break
     }
     if (place === null) return void (on.gone = true)
-    const row = place.table.rows[place.r]
-    const c = on.missing && here ? on.c : place.c
+    const { r, c } = place
+    const row = place.table.rows[r]
     const cell = row?.cells[c]
     if (row === undefined || c >= place.table.width) return void (on.gone = true)
-    Object.assign(on, { r: place.r, c, missing: cell === undefined })
+    Object.assign(on, { r, c, missing: cell === undefined })
     if (cell === undefined) on.from = on.to = endOf(row)
     // Spaces that somebody typed at its end are not the text's to who reads the table.
     else if (!touched) Object.assign(on, { from, to })
@@ -521,10 +515,10 @@ class Cells {
     const found = foundAt(state, state.selection.main.head)
     if (found === null || !had) return this.close(had)
     const pos = found.to < state.doc.length ? found.to + 1 : found.from - 1
-    if (pos >= 0) {
-      this.close(true)
-      this.view.dispatch({ selection: { anchor: pos } })
-    } else this.open(found, Math.min(on.r, tableOf(state, found).rows.length - 1), 0, 'end')
+    // There is only the table: nothing has the keys then.
+    if (pos < 0) return this.close(false)
+    this.close(true)
+    this.view.dispatch({ selection: { anchor: pos } })
   }
 
   /** The table and the row of the open cell. */

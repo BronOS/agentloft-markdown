@@ -128,6 +128,22 @@ export function tableAt(state, pos) {
   return found && readTable(state, found)
 }
 
+/** All tables on the lines from `from` to `to`. @param {State} state @param {number} from @param {number} to */
+export function tablesIn(state, from, to) {
+  /** @type {Table[]} */
+  const out = []
+  syntaxTree(state).iterate({
+    from: state.doc.lineAt(from).from,
+    to: state.doc.lineAt(to).to,
+    enter(n) {
+      const table = n.name === 'Table' ? readTable(state, n.node) : null
+      if (table !== null) out.push(table)
+      return n.name !== 'Table'
+    },
+  })
+  return out
+}
+
 // ── The text of a cell ──
 
 /**
@@ -386,11 +402,35 @@ export function sameCell(was, r, c, now) {
       if (row[x] !== '' || mine[y] !== '') empty = false
       if (row[x] !== '' && row[x] === mine[y]) score++
     })
-    // Nothing to know it by: then it is the one that is not another one's.
-    if (empty && (row[column] === mine[c] || all.length === old.length)) score += .5
+    // Nothing to know it by: then it is the one that is not another one's, when it stands where it did among as many.
+    if ((empty && row[column] === mine[c]) || (i === r && all.length === old.length && score === 0)) score += .5
     if (score > best || (score === best && score > 0 && Math.abs(i - r) < Math.abs(at - r))) [best, at] = [score, i]
   })
   return at < 0 ? null : { r: at, c: column }
+}
+
+/**
+ * The open cell, or one that a picture is for, after another program wrote the table; null when it is gone. The place that it has by the
+ * changes alone may be in another row, when its own is not there any more.
+ * @param {Table} was @param {number} r @param {number} c @param {Table} now @param {{ r: number, c: number } | null} at that place
+ * @param {boolean} touched something changed right there
+ * @returns {{ r: number, c: number } | null}
+ */
+export function cellAfter(was, r, c, now, at, touched) {
+  const texts = (/** @type {Table} */ t, /** @type {number} */ n, but = -1) =>
+    JSON.stringify(Array.from({ length: t.width }, (_, x) => (x === but ? '' : t.rows[n]?.cells[x]?.text ?? '')))
+  // One that its row does not have cannot be told from the one before it.
+  if (at !== null && was.rows[r]?.cells[c] === undefined) at = { r: at.r, c }
+  if (at !== null && was.width === now.width) {
+    const row = texts(now, at.r)
+    const like = (/** @type {Table} */ t) => t.rows.filter((_, n) => n > 0 && texts(t, n) === row).length
+    const others = like(was) - (texts(was, r) === row ? 1 : 0)
+    // A row that says what another one said is that one, unless there are more of them now.
+    const taken = at.r > 0 && r > 0 && others > 0 && like(now) <= others
+    if (!taken && at.c === c && (at.r === 0) === (r === 0) && texts(now, at.r, c) === texts(was, r, c)) return at
+    if (taken) at = null
+  }
+  return touched || at === null ? sameCell(was, r, c, now) : at
 }
 
 // ── Rows ──
