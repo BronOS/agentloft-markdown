@@ -7,7 +7,7 @@ import { linkAt } from './live/refs.js'
 import { inPlace } from './live/still.js'
 import { meaningOf } from './links.js'
 import { icon } from './menu.js'
-import { heard, theFile } from './there.js'
+import { heard, known, theFile } from './there.js'
 
 const { EditorSelection } = sdk.state
 const { EditorView, ViewPlugin, WidgetType, keymap } = sdk.view
@@ -175,8 +175,9 @@ class Album {
       if (url !== '') URL.revokeObjectURL(url)
       // Bytes that no browser shows are as good as none.
       kept.is = url !== '' || e?.reason === 'notFound' ? 'none' : 'failed'
-      // Known from here too: when it is made, agentloft tells only what is new to a link that asked before.
-      if (kept.is === 'none') kept.there = url !== ''
+      // Known from here too: when it is made, agentloft tells only what is new to a link that asked before. Of a file that is there and no
+      // picture it says the same as of none.
+      if (kept.is === 'none') kept.there = url !== '' || this.view.state.field(known).get(kept.path) === true
       if (kept.is === 'failed' || (url !== '' && kept.tries++ < TRIES)) {
         const { is } = kept
         setTimeout(() => { if (kept.is === is && !this.over) this.want(kept) }, AGAIN_MS)
