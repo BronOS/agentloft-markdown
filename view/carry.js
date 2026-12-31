@@ -7,29 +7,57 @@ import * as sdk from '/sdk/1/editor.js'
 import { notes } from './notes.js'
 import { readLines } from './tables/edits.js'
 
-const { Annotation } = sdk.state
+const { Annotation, StateEffect } = sdk.state
+const { invertedEffects } = sdk.commands
 const { ViewPlugin } = sdk.view
 
 /** @typedef {import('./live/lines.js').State} State */
 /** @typedef {import('./tables/edits.js').Table} Table */
 /** @typedef {import('/sdk/1/view.js').OpenFile} OpenFile */
 /** @typedef {import('/sdk/1/view.js').FileNote} FileNote */
+/** @typedef {import('/sdk/1/editor.js').state.ChangeDesc} ChangeDesc */
+/** @typedef {import('/sdk/1/editor.js').state.Transaction} Transaction */
 /** @typedef {{ from: number, to: number }} Place */
 /**
- * A row or a column of the table that begins at `head` becomes the one at `to`. `from` is `to` when what is changed goes away, and comes
- * back only with an undo.
- * @typedef {{ kind: 'row' | 'column', from: number, to: number, head: number, lines: number }} Move
+ * A row or a column of the table that begins at `head` becomes the one at `to`; it goes away when `from` is `to`. So does a table.
+ * @typedef {{ kind: 'row' | 'column' | 'table', from: number, to: number, head: number, lines: number }} Move
  */
 /**
- * A move that was made, to know it again when it is undone and done once more.
- * @typedef {{ before: State['doc'], after: State['doc'], move: Move, back: Map<number, Place> }} Step
+ * The same for whoever goes along: where each piece of the text was, and where it is now; null when it is not there. `from` and `to` are
+ * numbers of columns, for a cell that its row does not have: one that goes away or comes back has only one of them.
+ * @typedef {object} Carry
+ * @property {{ was: Place | null, now: Place | null }[]} pieces
+ * @property {number | null} from
+ * @property {number | null} to
+ */
+/** A note where it was before a change, with its words. @typedef {Place & { id: number, text: string }} Kept */
+/**
+ * What an undo, or a redo, of such a change has to know. Other programs may write to the file before it comes: so it is kept in the
+ * history with the change itself, and goes along with what happens to the text until then.
+ * @typedef {{ carry: Carry, notes: readonly Kept[], back: ChangeDesc }} Way
  */
 
 /** This change is a move of a row or a column. @type {import('/sdk/1/editor.js').state.AnnotationType<Move>} */
 export const moving = Annotation.define()
 
-/** So many moves are remembered: about as many as one undoes. */
-const MOST = 100
+/** @param {Place | null} place @param {ChangeDesc} changes @returns {Place | null} */
+function goes(place, changes) {
+  if (place === null) return null
+  const from = changes.mapPos(place.from, 1)
+  return { from, to: Math.max(from, changes.mapPos(place.to, -1)) }
+}
+
+/** The history maps this as it maps the change that it belongs to: `was` is in the text of now, and `now` in the one after the undo. */
+/** @type {import('/sdk/1/editor.js').state.StateEffectType<Way>} */
+const back = StateEffect.define({
+  map({ carry, notes: all, back: undoes }, changes) {
+    const then = changes.mapDesc(undoes, true)
+    const pieces = carry.pieces.map(({ was, now }) => ({ was: goes(was, changes), now: goes(now, then) }))
+    const kept = all.map((n) => ({ ...n, .../** @type {Place} */ (goes(n, then)) }))
+    return { carry: { ...carry, pieces }, notes: kept, back: undoes.mapDesc(changes) }
+  },
+})
+
 /** The longest quote of a note, as the SDK has it. */
 const QUOTE = 4000
 
@@ -43,43 +71,72 @@ function tableOf(state, { head, lines }) {
 /** Where the row or the column `n` is after it. @param {number} n @param {number} from @param {number} to */
 const after = (n, from, to) => (n === from ? to : from < to ? (n > from && n <= to ? n - 1 : n) : n >= to && n < from ? n + 1 : n)
 
-/**
- * Where a place in a table is after a move; null when it is in no single row, or in no single cell of a column.
- * @param {Table} was @param {Table} now @param {Move} move @param {Place} place @returns {Place | null}
- */
-function moved(was, now, { kind, from, to }, place) {
-  const r = was.rows.findIndex((row) => place.from >= row.from && place.to <= row.to)
-  const row = was.rows[r]
-  if (row === undefined) return null
-  const c = row.cells.findIndex((cell) => place.from >= cell.from && place.to <= cell.to)
-  const [old, one] = kind === 'row' ? [row, now.rows[after(r, from, to)]] : [row.cells[c], now.rows[r]?.cells[after(c, from, to)]]
-  if (old === undefined || one === undefined) return null
-  const by = one.from - old.from
-  return { from: place.from + by, to: place.to + by }
+/** @param {Place | undefined} place @returns {Place | null} */
+const placeOf = (place) => (place === undefined ? null : { from: place.from, to: place.to })
+
+/** @param {State} was @param {State} state @param {Move} move @returns {Carry} */
+function carryOf(was, state, move) {
+  const { kind, from, to } = move
+  const old = tableOf(was, move)
+  if (old === null) return { pieces: [], from: null, to: null }
+  const column = kind === 'column' ? from : null
+  if (kind === 'table') return { pieces: [{ was: placeOf(old), now: null }], from: null, to: null }
+  if (from === to) {
+    const gone = kind === 'row' ? [old.rows[from]] : old.rows.map((row) => row.cells[from])
+    return { pieces: gone.map((p) => ({ was: placeOf(p), now: null })), from: column, to: null }
+  }
+  const now = tableOf(state, move)
+  if (now === null) return { pieces: [], from: null, to: null }
+  /** @type {Carry['pieces']} */
+  const pieces = []
+  old.rows.forEach((row, r) => {
+    if (kind === 'row') return pieces.push({ was: placeOf(row), now: placeOf(now.rows[after(r, from, to)]) })
+    row.cells.forEach((cell, c) => pieces.push({ was: placeOf(cell), now: placeOf(now.rows[r]?.cells[after(c, from, to)]) }))
+  })
+  return { pieces, from: column, to: kind === 'column' ? to : null }
+}
+
+/** @type {WeakMap<Transaction, Carry | null>} */
+const known = new WeakMap()
+/** How this change carries the rows or the columns of a table, also when it undoes one that did; null when it does not. */
+/** @param {Transaction} tr @returns {Carry | null} */
+export function carriedBy(tr) {
+  const had = known.get(tr)
+  if (had !== undefined) return had
+  const move = tr.annotation(moving)
+  const way = tr.effects.find((e) => e.is(back))
+  const carry = move !== undefined ? carryOf(tr.startState, tr.state, move) : way === undefined ? null : /** @type {Way} */ (way.value).carry
+  known.set(tr, carry)
+  return carry
+}
+
+/** Where a place in one of the pieces is now, with the piece; undefined when it is in none. @param {Carry} carry @param {Place} place */
+function carried({ pieces }, { from, to }) {
+  const piece = pieces.find(({ was }) => was !== null && from >= was.from && to <= was.to)
+  if (piece === undefined) return undefined
+  const { was, now } = piece
+  if (was === null || now === null) return null
+  const by = now.from - was.from
+  return { from: from + by, to: to + by }
 }
 
 /**
- * Where something that waits for its place is after a move of a row or a column: it goes along. Null when its cell is deleted.
+ * Where something that waits for its place is after a row or a column went elsewhere: it goes along. Null when its cell is deleted.
  * @template {Place & { c?: number }} P `c`: the column of a cell that its row does not have, and then the place is where the row begins
- * @param {State} was @param {State} state @param {Move} move @param {P} place @param {P} mapped where it is by the changes alone
+ * @param {Carry} carry @param {P} place @param {P} mapped where it is by the changes alone @param {boolean} here it is in that table
  * @returns {P | null}
  */
-export function placeAfter(was, state, move, place, mapped) {
-  const old = tableOf(was, move)
-  const r = old?.rows.findIndex((row) => place.from >= row.from && place.to <= row.to) ?? -1
-  const row = old?.rows[r]
-  if (!old || row === undefined) return mapped
-  const { kind, from, to } = move
-  const c = place.c ?? row.cells.findIndex((cell) => place.from >= cell.from && place.to <= cell.to)
-  if (from === to) {
-    if (from === (kind === 'row' ? r : c)) return null
-    return kind === 'column' && place.c !== undefined && c > from ? { ...mapped, c: c - 1 } : mapped
+export function placeAfter(carry, place, mapped, here) {
+  const { from, to } = carry
+  const { c } = place
+  if (c === undefined || (from === null && to === null)) {
+    const now = carried(carry, place)
+    return now === null ? null : now === undefined ? mapped : { ...mapped, ...now }
   }
-  const now = tableOf(state, move)
-  if (now === null) return mapped
-  if (kind === 'row' || place.c === undefined) return { ...mapped, ...moved(old, now, move, place) }
-  const at = now.rows[r]?.from ?? mapped.from
-  return { ...mapped, from: at, to: at, c: after(c, from, to) }
+  if (!here) return mapped
+  if (from === null) return { ...mapped, c: c >= /** @type {number} */ (to) ? c + 1 : c }
+  if (to === null) return c === from ? null : { ...mapped, c: c > from ? c - 1 : c }
+  return { ...mapped, c: after(c, from, to) }
 }
 
 /**
@@ -121,47 +178,41 @@ export function carrying(file) {
     }))
   }
 
-  const plugin = ViewPlugin.define((view) => {
-    /** @type {Step[]} */
-    let steps = []
-    /** @param {State} was @param {State} state @param {Move} move */
-    const go = (was, state, move) => {
-      const [old, now] = [tableOf(was, move), tableOf(state, move)]
-      /** @type {Map<number, Place>} */
-      const places = new Map()
-      if (old === null || now === null || move.from === move.to) return places
-      for (const [id, place] of placesIn(was)) {
-        const to = moved(old, now, move, place)
-        if (to !== null && state.sliceDoc(to.from, to.to) === was.sliceDoc(place.from, place.to)) places.set(id, to)
-      }
-      return places
-    }
-    return {
+  const plugin = [
+    ViewPlugin.define((view) => ({
       update(u) {
         for (const tr of u.docChanged ? u.transactions : []) {
+          const carry = carriedBy(tr)
+          if (carry === null) continue
           const { startState: was, state } = tr
-          const move = tr.annotation(moving)
-          const undo = tr.isUserEvent('undo')
           /** @type {Map<number, Place>} */
-          let places = new Map()
-          if (move !== undefined) {
-            places = go(was, state, move)
-            steps = [...steps, { before: was.doc, after: state.doc, move, back: placesIn(was) }].slice(-MOST)
-          } else if (undo || tr.isUserEvent('redo')) {
-            const [a, b] = undo ? [state.doc, was.doc] : [was.doc, state.doc]
-            const step = steps.findLast((s) => s.before.eq(a) && s.after.eq(b))
-            if (step === undefined) continue
-            const { from, to } = step.move
-            places = go(was, state, undo ? { ...step.move, from: to, to: from } : step.move)
-            if (undo) for (const [id, place] of step.back) places.set(id, place)
+          const places = new Map()
+          for (const [id, place] of placesIn(was)) {
+            const to = carried(carry, place)
+            if (to && state.sliceDoc(to.from, to.to) === was.sliceDoc(place.from, place.to)) places.set(id, to)
+          }
+          // Those that were there before what is undone stand where they stood, if their words do.
+          for (const e of tr.effects) {
+            if (!e.is(back)) continue
+            for (const { id, from, to, text } of /** @type {Way} */ (e.value).notes) if (state.sliceDoc(from, to) === text) places.set(id, { from, to })
           }
           if (places.size === 0) continue
           // Not while the editor is in the middle of an update, and before anybody sees it.
           queueMicrotask(() => view.state.doc === state.doc && put(view.state, places))
         }
       },
-    }
-  })
+    })),
+    invertedEffects.of((tr) => {
+      const carry = carriedBy(tr)
+      if (carry === null) return []
+      const { startState: was, changes } = tr
+      return [back.of({
+        carry: { pieces: carry.pieces.map((p) => ({ was: p.now, now: p.was })), from: carry.to, to: carry.from },
+        notes: [...placesIn(was)].map(([id, p]) => ({ id, ...p, text: was.sliceDoc(p.from, p.to) })),
+        back: changes.invertedDesc,
+      })]
+    }),
+  ]
 
   /** @type {OpenFile['takeNotes']} */
   const takeNotes = (taker) => {

@@ -228,8 +228,10 @@ const stand = {
   hold: () => { given.slow = true },
   /** The pictures asked for until now come. Answers how many. */
   give: () => waiting.splice(0).map((go) => go()).length,
-  /** The pictures that came to be saved until now are. Answers how many. */
-  save: () => saves.splice(0).map((go) => go()).length,
+  /** The pictures that came to be saved until now are, or only those from the one at `from` on. Answers how many. */
+  save: (from = 0) => saves.splice(from).map((go) => go()).length,
+  /** How many wait for that. */
+  saving: () => saves.length,
   /** What is refused from now on. @param {Record<string, string>} refuses */
   refuse: (refuses) => { given.refuses = refuses },
   come: () => {

@@ -245,12 +245,12 @@ export class Handles {
    * @param {(state: View['state'], table: Table) => Change[]} edit
    * @param {(table: Table, seat: At) => At | null} to `seat` is the cell that one is in now; null when there is no table after it
    * @param {string} event
-   * @param {{ kind?: Kind, same?: boolean, goes?: { from: number, to: number } }} [how] `kind`: what is changed, and the caret's own cell
+   * @param {{ kind?: Kind, same?: boolean, goes?: { from: number, to: number }, all?: boolean }} [how] `kind`: what is changed, and the caret's own cell
    *   counts when it is in it; `same`: it is the same cell at another place, and the caret stays in its words; `goes`: the row or
-   *   the column that goes to another place, or away when that is the same one, and the notes on it with it
+   *   the column that goes to another place, or away when that is the same one, and the notes on it with it; `all`: the table goes away
    * @returns {boolean} whether there was something to change
    */
-  act(edit, to, event, { kind, same = false, goes: order } = {}) {
+  act(edit, to, event, { kind, same = false, goes: order, all = false } = {}) {
     const { view, at } = this
     const found = this.found()
     if (found === null || !canType(view.state)) return false
@@ -260,7 +260,8 @@ export class Handles {
     const mine = place !== null && place.found === found && (kind === undefined || (kind === 'row' ? place.r === at.r : place.c === at.c))
     const seat = mine ? { r: place.r, c: place.c } : at
     const goes = to(table, seat)
-    const move = kind && order && { kind, ...order, head: table.from, lines: table.rows.length + 1 }
+    const what = all ? /** @type {const} */ ({ kind: 'table', from: 0, to: 0 }) : kind && order && { kind, ...order }
+    const move = what && { ...what, head: table.from, lines: table.rows.length + 1 }
     view.plugin(cells)?.edit(found, changes, seat, goes, event, same, move)
     if (goes !== null) this.go(goes)
     return changes.length > 0
@@ -349,7 +350,7 @@ export class Handles {
         press: () => void this.act((s, t) => deleteRow(s, t, r), (_, seat) => ({ r: Math.min(r, last - 1), c: seat.c }), 'delete.table',
           { kind: 'row', goes: { from: r, to: r } }),
       },
-      { icon: 'trash', words: 'Delete the table', press: () => void this.act(deleteTable, () => null, 'delete.table') },
+      { icon: 'trash', words: 'Delete the table', press: () => void this.act(deleteTable, () => null, 'delete.table', { all: true }) },
     ]
   }
 

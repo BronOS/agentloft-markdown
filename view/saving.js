@@ -3,26 +3,24 @@
 // picture; for more, and for a dropped one, agentloft asks them.
 
 import * as sdk from '/sdk/1/editor.js'
-import { moving, placeAfter } from './carry.js'
-import { RAW } from './live/blocks.js'
-import { propertiesEnd } from './live/lines.js'
+import { carriedBy, placeAfter } from './carry.js'
 import { pop } from './menu.js'
+import { freeAt, spotAfter, textAt } from './near.js'
 import { blockAt } from './paste.js'
 import { cells } from './tables/cells.js'
 import { tdOf } from './tables/drawn.js'
-import { setCell, tableAt } from './tables/edits.js'
+import { parsedTo, setCell, tableAt } from './tables/edits.js'
 import { canType, foundAt, placeAt } from './tables/found.js'
 import { theFile } from './there.js'
 
 const { Prec, Transaction } = sdk.state
 const { EditorView, ViewPlugin, dropCursor, keymap } = sdk.view
 const { isolateHistory, undoDepth } = sdk.commands
-const { syntaxTree } = sdk.language
 
 /** @typedef {import('./live/lines.js').State} State */
 /** @typedef {import('./live/lines.js').View} View */
-/** Where a picture goes, instead of what is between. `c`: the column of a cell that its row does not have yet. */
-/** @typedef {{ from: number, to: number, c?: number }} Spot */
+/** @typedef {import('./tables/edits.js').Change} Change */
+/** Where a picture goes, instead of what is between. @typedef {import('./near.js').Spot} Spot */
 
 /** What agentloft saves; an SVG can have a program in it. */
 const KINDS = /^image\/(?:png|jpeg|gif|webp|avif)$/
@@ -52,43 +50,18 @@ export function linkTo(path, says) {
 const nameOf = ({ name }) => (/^(?:image\.\w+)?$/i.test(name) ? { name: 'pasted.png', says: 'Pasted picture' }
   : { name, says: name.replace(/\.\w+$/, '') })
 
-/** What a picture or a table would cut in two, as the person is told. @type {Record<string, string>} */
-const WHOLE = {
-  InlineCode: 'code', URL: 'an address', Autolink: 'an address', LinkReference: 'an address', LinkTitle: 'an address', Image: 'a picture',
-  HTMLTag: 'a tag', Comment: 'a comment', ProcessingInstruction: 'a tag',
-}
-
-/**
- * What stands around either end of a place where nothing but text can be: code, an address, the properties at the top. Null when there is
- * none; what is selected as a whole goes away and is none.
- * @param {State} state @param {number} from @param {number} [to]
- */
-export function textAt(state, from, to = from) {
-  if (from < propertiesEnd(state)) return 'the properties'
-  for (const pos of [from, to]) {
-    let n = /** @type {import('./live/lines.js').Node | null} */ (syntaxTree(state).resolveInner(pos, -1))
-    for (; n !== null; n = n.parent) {
-      if (pos <= n.from || (from <= n.from && to >= n.to)) continue
-      if (RAW.has(n.name) && n.name !== 'Table') return 'code'
-      if (pos >= n.to) continue
-      const name = WHOLE[n.name]
-      if (name !== undefined) return name
-      // From the end of a link's words on it is its address.
-      const close = n.name === 'Link' ? n.getChildren('LinkMark')[1] : undefined
-      if (close !== undefined && pos > close.from) return 'an address'
-    }
-  }
-  return null
-}
-
 /**
  * The links come to their place: into the cell that it is in, else on lines of their own.
  * @param {State} state @param {Spot} spot @param {readonly string[]} links
- * @returns {{ changes: import('./tables/edits.js').Change[], caret: number }}
+ * @param {boolean} [apart] beside a table, or beside code: with an empty line between them
+ * @returns {{ changes: Change[], start: number, caret: number }} the first of them begins at `start`, and the last ends at the caret
  */
-export function linksAt(state, { from, to, c }, links) {
-  const place = placeAt(state, from)
+export function linksAt(state, { from, to, c }, links, apart = false) {
+  if (apart) return onLines(state, from, to, links, true)
   const [inFront, behind] = [tableAt(state, from), tableAt(state, to)]
+  // Also where a table is shown as it is written a row gets the cell that it lacks.
+  const place = placeAt(state, from)
+    ?? (c === undefined || inFront === null ? null : { table: inFront, r: Math.max(0, inFront.rows.findLastIndex((x) => x.start <= from)), c })
   // Selected from its start to its end or further it goes, as other text does. The caret at its start is in its first cell.
   const all = from < to && inFront !== null && from <= inFront.from && to >= inFront.to
   // Where a table is selected in part nothing goes: the picture comes into the cell where that ends.
@@ -108,31 +81,49 @@ export function linksAt(state, { from, to, c }, links) {
     const changes = setCell(table, r, column, `${before}${put}${after === '' || /^\s/.test(after) ? '' : ' '}${after}`)
     const then = state.update({ changes, filter: false })
     const row = tableAt(then.state, then.changes.mapPos(table.rows[r]?.from ?? from, 1))?.rows[r]
-    return { changes, caret: (row?.cells[column]?.from ?? from) + before.length + put.length }
+    const caret = (row?.cells[column]?.from ?? from) + before.length + put.length
+    return { changes, start: caret - links.join(' ').length, caret }
   }
   if (inFront !== null && !all) {
     // Its lines are shown as they are written.
     const [before, after] = [state.sliceDoc(from - 1, from), state.sliceDoc(to, to + 1)]
-    const insert = `${/\S/.test(before) ? ' ' : ''}${links.join(' ')}`
-    return { changes: [{ from, to, insert: insert + (/\S/.test(after) ? ' ' : '') }], caret: from + insert.length }
+    const room = /\S/.test(before) ? ' ' : ''
+    const insert = `${room}${links.join(' ')}`
+    return { changes: [{ from, to, insert: insert + (/\S/.test(after) ? ' ' : '') }], start: from + room.length, caret: from + insert.length }
   }
   // Right below a table a line would be a row of it.
   const line = state.doc.lineAt(from)
-  const under = line.number > 1 && tableAt(state, line.from - 1) !== null
-  const { change, end } = blockAt(state, from, to, (lead) => links.join(`\n${lead}`), under)
-  return { changes: [change], caret: end }
+  return onLines(state, from, to, links, line.number > 1 && tableAt(state, line.from - 1) !== null)
 }
 
-/** A move of a row or a column, to know it again when it is undone. */
-/** @typedef {{ before: State['doc'], after: State['doc'], move: import('./carry.js').Move }} Step */
+/** @param {State} state @param {number} from @param {number} to @param {readonly string[]} links @param {boolean} apart */
+function onLines(state, from, to, links, apart) {
+  const { change, start, end } = blockAt(state, from, to, (lead) => links.join(`\n${lead}`), apart)
+  return { changes: [change], start, caret: end }
+}
+
+/** Whether a picture on a line of its own, apart from what is around `pos`, is one there. @param {State} state @param {number} pos */
+function isFree(state, pos) {
+  const { changes, start } = linksAt(state, { from: pos, to: pos }, ['![a](a)'], true)
+  const then = state.update({ changes, filter: false })
+  const now = parsedTo(then.state, start + 1)
+  return now !== null && textAt(now, start) === null
+}
+
+/** Whether a place is in a table, and not all of a table. @param {State} state @param {Spot} spot */
+function inTable(state, { from, to }) {
+  const table = tableAt(state, from)
+  return table !== null && !(from < to && from <= table.from && to >= table.to)
+}
+
 /**
  * @typedef {object} Job
  * @property {number} n in the order in which they were pasted
  * @property {Spot} spot
+ * @property {boolean} cell it is for a cell of a table
  * @property {string} over what was selected there
  * @property {string} event
  * @property {number} since how many steps of undo were made after it
- * @property {Step[]} moves
  * @property {string[] | null} links once they are saved
  */
 
@@ -181,20 +172,25 @@ class Saving {
     const from = changes.mapPos(spot.from, spot.from === spot.to ? -1 : 1)
     const mapped = { ...spot, from, to: Math.max(from, changes.mapPos(spot.to, -1)) }
     const [undo, redo] = [tr.isUserEvent('undo'), tr.isUserEvent('redo')]
-    let move = tr.annotation(moving)
-    if (move !== undefined) job.moves.push({ before: was.doc, after: state.doc, move })
-    else if (undo || redo) {
-      const [a, b] = undo ? [state.doc, was.doc] : [was.doc, state.doc]
-      move = job.moves.findLast((m) => m.before.eq(a) && m.after.eq(b))?.move
-      if (undo && move !== undefined) move = { ...move, from: move.to, to: move.from }
+    const carry = carriedBy(tr)
+    const other = tr.annotation(Transaction.addToHistory) === false
+    if (carry !== null) {
+      const now = placeAfter(carry, spot, mapped, job.cell)
+      if (now === null) return void this.jobs.delete(job)
+      job.spot = now
+    } else if (other) {
+      const read = (/** @type {State} */ s, /** @type {number} */ to) => parsedTo(s, Math.min(s.doc.length, to + 1)) ?? s
+      Object.assign(job, spotAfter(read(was, spot.to), read(state, mapped.to), changes, spot, mapped, job.cell))
+    } else {
+      const row = job.cell ? tableAt(was, spot.from)?.rows.findLast((r) => r.start <= spot.from) : undefined
+      // Who deletes all of its row, or more, by whatever way, takes the picture back with it.
+      if (row !== undefined && changes.touchesRange(row.from, row.to) === 'cover') return void this.jobs.delete(job)
+      job.spot = mapped
     }
-    const now = move === undefined ? mapped : placeAfter(was, state, move, spot, mapped)
-    if (now === null) return void this.jobs.delete(job)
-    job.spot = now
     // The history forgets its oldest steps, so its length alone does not say how many there were.
     if (undo) job.since--
     else if (redo) job.since++
-    else if (tr.annotation(Transaction.addToHistory) !== false && undoDepth(state) !== undoDepth(was) && !(this.landing && job.since === 0)) {
+    else if (!other && undoDepth(state) !== undoDepth(was) && !(this.landing && job.since === 0)) {
       job.since++
     }
   }
@@ -208,7 +204,9 @@ class Saving {
     const text = textAt(view.state, spot.from, spot.to)
     if (text !== null) return this.say(spot, `There is no picture in ${text}. Put it beside it`)
     /** @type {Job} */
-    const job = { spot, over: view.state.sliceDoc(spot.from, spot.to), event, n: this.count++, since: 0, moves: [], links: null }
+    const job = {
+      spot, cell: inTable(view.state, spot), over: view.state.sliceDoc(spot.from, spot.to), event, n: this.count++, since: 0, links: null,
+    }
     this.jobs.add(job)
     // What is typed next is a step of its own, and does not go away with what was typed before.
     view.dispatch({ annotations: isolateHistory.of('full') })
@@ -245,14 +243,21 @@ class Saving {
     if (!this.jobs.has(job) || job.links === null || !canType(state) || view.composing || view.plugin(cells)?.now?.ed.composing) return
     this.jobs.delete(job)
     const { spot, over, links, event } = job
+    const now = parsedTo(state, Math.min(state.doc.length, spot.to + 1)) ?? state
     // What was selected goes only when it is still the same.
-    const whole = state.sliceDoc(spot.from, spot.to) === over
-    const to = whole ? spot : { ...spot, from: spot.to }
-    const { changes, caret } = linksAt(state, to, links)
+    const whole = state.sliceDoc(spot.from, spot.to) === over && (spot.from === spot.to || textAt(now, spot.from, spot.to) === null)
+    let to = whole ? spot : { ...spot, from: spot.to }
+    // Of those that were pasted at the same place each comes after the ones before it, whichever is saved first.
+    const same = [...this.jobs].filter(({ spot: s }) => s.c === to.c && s.from >= to.from && s.to <= to.to)
+    let apart = false
+    if (to.from === to.to) {
+      const { pos, ...free } = freeAt(now, to.from, job.cell && inTable(now, to), (at) => isFree(now, at))
+      if (pos !== to.from) to = { from: pos, to: pos }
+      ;({ apart } = free)
+    }
+    const { changes, start, caret } = linksAt(now, to, links, apart)
     const { main } = state.selection
     const here = main.from === to.from && main.to === to.to
-    // Those that were pasted at the same place after it come after it.
-    const next = [...this.jobs].filter((j) => j.n > job.n && j.spot.from >= to.from && j.spot.to <= to.to && j.spot.c === to.c)
     this.landing = true
     view.dispatch({
       changes,
@@ -261,7 +266,7 @@ class Saving {
       ...(here ? { selection: { anchor: caret }, scrollIntoView: true } : {}),
     })
     this.landing = false
-    for (const j of next) j.spot = { from: caret, to: caret }
+    for (const j of same) j.spot = j.n > job.n ? { from: caret, to: caret } : { from: start, to: start }
   }
 
   /** Undo right after a paste takes the picture back that did not come yet. */

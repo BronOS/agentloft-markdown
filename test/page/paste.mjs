@@ -308,6 +308,94 @@ test('a picture that waits goes along with its row and its column, and away with
   }
 })
 
+/** Pastes a picture at a place of `text`, which another program then writes anew, and only now it is saved. */
+const late = async (doc, text, at, disk, then) => {
+  await doc.open(text, { slowSave: true })
+  await at()
+  await doc.paste({}, [shot])
+  await doc.disk(disk)
+  await then?.()
+  await saved(doc)
+  await expect.poll(async () => (await doc.calls('savePicture')).length).toBe(1)
+  await doc.drawn()
+  return doc.text()
+}
+
+test('a picture whose place another program wrote anew cuts no word, code or address, and is lost in none', async ({ doc }) => {
+  const at = (words) => () => doc.at(words, { after: true })
+  const P = pic(1)
+  for (const [text, words, disk, out] of [
+    // At the end of its line, and between words.
+    ['One two\n', 'two', 'One two and three\n', `One two and three\n${P}\n`],
+    ['One two three\n', 'One', 'Onward two three\n', `Onward\n${P}\ntwo three\n`],
+    ['A few words\n\nend\n', 'few', 'Something else entirely\n\nend\n', null],
+    // In what is code, an address or a table now.
+    ['One\n\ntwo\n\nend\n', 'two', '```\nOne\n\ntwo\n```\n\nend\n', `\`\`\`\nOne\n\ntwo\n\`\`\`\n\n${P}\n\nend\n`],
+    ['One\n\ntwo\n\nend\n', 'two', 'One\n\n```\ntwo\n\nend\n', `One\n\n${P}\n\n\`\`\`\ntwo\n\nend\n`],
+    ['One two three\n', 'two', 'One `two three`\n', `One \`two three\`\n${P}\n`],
+    ['One\n\ntwo\n', 'One', '---\ntitle: One\n---\n\ntwo\n', `---\ntitle: One\n---\n\n${P}\n\ntwo\n`],
+    ['One\n\nend\n', 'One', '| One | b |\n|---|---|\n| c | d |\n\nend\n', `| One | b |\n|---|---|\n| c | d |\n\n${P}\n\nend\n`],
+  ]) {
+    const now = await late(doc, text, at(words), disk)
+    if (out !== null) expect(now).toBe(out)
+    // All words of the file are there as they were.
+    expect(now.replace(P, '').split(/\s+/).filter(Boolean)).toEqual(disk.split(/\s+/).filter(Boolean))
+  }
+})
+
+test('a picture for a cell goes into that cell, wherever another program put it, and beside the table when it is gone', async ({ doc }) => {
+  const T = '| a | b |\n|---|---|\n| c | d |\n| e | f |\n'
+  const P = pic(1)
+  const at = (r, c) => async () => {
+    await cells(doc, r, c).click()
+    await doc.press('End')
+  }
+  for (const [text, r, c, disk, out] of [
+    [T, 1, 0, T.replace('| c | d |\n| e | f |\n', '| e | f |\n| c | d |\n'), T.replace('| c | d |\n| e | f |\n', `| e | f |\n| c ${P} | d |\n`)],
+    [T, 1, 0, T.replace('| c | d |\n', ''), `| a | b |\n|---|---|\n| e | f |\n\n${P}\n`],
+    ['| a |\n|---|\n| c |\n| e |\n', 1, 0, '| a |\n|---|\n| e |\n', `| a |\n|---|\n| e |\n\n${P}\n`],
+    [T, 1, 0, T.replace('| c |', '| come on |'), T.replace('| c |', `| come on ${P} |`)],
+    [T, 1, 0, `New\n\n${T}`, `New\n\n${T.replace('c', `c ${P}`)}`],
+    // A cell that its row does not have.
+    [T.replace('| c | d |', '| c |'), 1, 1, `New\n\n${T.replace('| c | d |', '| c |')}`, `New\n\n${T.replace('| c | d |', `| c | ${P} |`)}`],
+    [`${T}\nend\n`, 1, 0, 'No table\n\nend\n', null],
+  ]) {
+    const now = await late(doc, text, at(r, c), disk)
+    if (out !== null) expect(now).toBe(out)
+    expect(now.replace(P, '').replace(/\s+/g, '')).toBe(out === null ? disk.replace(/\s+/g, '') : out.replace(P, '').replace(/\s+/g, ''))
+  }
+  // Shown as Source meanwhile.
+  const short = T.replace('| c | d |', '| c |')
+  expect(await late(doc, short, at(1, 1), short, () => doc.mode('Source'))).toBe(T.replace('| c | d |', `| c | ${P} |`))
+})
+
+test('a picture that waits goes away with its table', async ({ doc }) => {
+  await doc.open(`One\n\n${TABLE}\nend\n`, { slowSave: true })
+  await cells(doc, 1, 0).click()
+  await doc.paste({}, [shot])
+  await doc.page.locator('.md-rh').click()
+  await doc.page.getByRole('menuitem', { name: 'Delete the table' }).click()
+  const without = await doc.text()
+  expect(without).not.toContain('Tea')
+  await saved(doc)
+  await expect.poll(async () => (await doc.calls('savePicture')).length).toBe(1)
+  await doc.drawn()
+  await is(doc, without)
+})
+
+test('pictures over the same words stand in the order in which they were pasted, whichever is saved first', async ({ doc }) => {
+  await doc.open('One two three', { slowSave: true })
+  await doc.at('two', { select: true })
+  await doc.paste({}, [shot])
+  await doc.paste({}, [shot])
+  const waits = () => doc.page.evaluate(() => globalThis.stand.saving())
+  await expect.poll(waits).toBe(2)
+  await doc.page.evaluate(() => globalThis.stand.save(1))
+  await is(doc, `One\n${pic(1)}\nthree`)
+  await doc.page.evaluate(() => globalThis.stand.save())
+  await is(doc, `One\n${pic(2)}\n${pic(1)}\nthree`)
+})
+
 test('a picture over all that is selected takes its place, a table at its start too', async ({ doc }) => {
   await doc.open(`${TABLE}\nMore words\n`)
   await doc.at('More')

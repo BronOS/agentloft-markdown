@@ -288,6 +288,41 @@ test('a row or a column that is deleted has its notes again after an undo, on th
   }
 })
 
+test('an undo finds its notes again also when another program wrote to the file meanwhile', async ({ doc }) => {
+  const at = (id, line, column) => ({ id, number: id, line, column, endLine: line, endColumn: column + 3, quote: 'yes' })
+  const above = (now) => doc.disk(`New words\n\n${now}`)
+  for (const [act, goes] of [
+    [async () => {
+      await cell(doc, 1, 2).hover()
+      await doc.drawn()
+      await table(doc).locator('.md-rh').click()
+      await doc.page.getByRole('menuitem', { name: 'Delete the row' }).click()
+    }, []],
+    [async () => {
+      await cell(doc, 1, 2).hover()
+      await doc.drawn()
+      await table(doc).locator('.md-rh').click()
+      await doc.page.getByRole('menuitem', { name: 'Delete the table' }).click()
+    }, null],
+    [() => move(doc, 'row', [1, 0], [3, 0]), ['3,2']],
+    [() => move(doc, 'column', [1, 2], [1, 3]), ['1,3']],
+  ]) {
+    await doc.open(`${SAME}\nend\n`)
+    await doc.notes([at(1, 3, 12)])
+    await areAt(doc, ['1,2'])
+    await act()
+    if (goes !== null) await areAt(doc, goes)
+    await above(await doc.text())
+    await doc.press('Mod+z')
+    expect(await doc.text()).toBe(`New words\n\n${SAME}\nend\n`)
+    await areAt(doc, ['1,2'])
+    await expect.poll(() => moved(doc)).toEqual({ 1: '5:12 yes' })
+    if (goes === null) continue
+    await doc.press('Mod+Shift+z')
+    await areAt(doc, goes)
+  }
+})
+
 test('what is selected in a cell is what a note would be on', async ({ doc }) => {
   await doc.open(DOC)
   await doc.notes([])
