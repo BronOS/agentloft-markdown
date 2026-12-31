@@ -3,7 +3,7 @@
    so that it does not reach an editor inside the text. */
 
 html, body { height: 100%; }
-/* What the browser draws itself, the boxes of a list and the scroll bars. Not on the root: there a frame would get a background of its own. */
+/* What the browser draws itself, boxes and scroll bars. Not on the root: there a frame would get a background of its own. */
 :root[data-scheme='dark'] body { color-scheme: dark; }
 :root[data-scheme='light'] body { color-scheme: light; }
 /* The accent as a colour of words stands out enough from the page alone. On a tint of a colour it goes a little towards the words'. */

@@ -362,12 +362,14 @@ export const endOf = ({ from, text, close, cells }) => {
   return close ? last.end + 1 : last.to
 }
 
-/** The rows as keys to compare them by: only the columns that both tables have. @param {Table} was @param {Table} now @param {number[]} to */
+/**
+ * The rows as keys to compare them by: only the columns that both tables have.
+ * @param {Table} was @param {Table} now @param {number[]} to where each column is now, -1 without one
+ */
 function keysOf(was, now, to) {
-  const columns = to.flatMap((x, i) => (x < 0 ? [] : [[i, x]]))
-  const keys = (/** @type {Table} */ t, /** @type {0 | 1} */ side) =>
-    t.rows.map((row, i) => (i === 0 ? '' : JSON.stringify(columns.map((both) => row.cells[/** @type {number} */ (both[side])]?.text ?? ''))))
-  return [keys(was, 0), keys(now, 1)]
+  const keys = (/** @type {Table} */ t, /** @type {number[]} */ all) =>
+    t.rows.map((row, i) => (i === 0 ? '' : JSON.stringify(all.map((x) => row.cells[x]?.text ?? ''))))
+  return [keys(was, to.flatMap((x, i) => (x < 0 ? [] : [i]))), keys(now, to.filter((x) => x >= 0))]
 }
 
 /**
@@ -430,8 +432,8 @@ function rowAfter(was, r, now, to) {
 }
 
 /**
- * The open cell, or one that a picture is for, after another program wrote the table; null when it is not there any more, or when nobody can
- * tell which it is. A row is known by all of its cells and by its neighbours, a column by its header.
+ * The open cell, or one that a picture is for, after another program wrote the table; null when it is not there any more, or when
+ * nobody can tell which it is. A row is known by all of its cells and by its neighbours, a column by its header.
  * @param {Table} was @param {number} r @param {number} c @param {Table} now
  * @param {{ r: number, c: number } | null} [at] the place that it has by the changes alone
  * @param {boolean} [touched] something changed right there

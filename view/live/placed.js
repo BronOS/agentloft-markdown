@@ -1,6 +1,6 @@
 // Whether anybody placed the caret yet. In a file that was only opened it stands at the start, where nobody put it, and touches nothing
-// there: no marks show, a link that is the first thing opens by a plain click, and the caret itself is not drawn, since it would stand alone
-// in the margin where the marks of a heading are.
+// there: no marks show, a link that is the first thing opens by a plain click, and the caret itself is not drawn: it would stand
+// alone in the margin where the marks of a heading are.
 
 import * as sdk from '/sdk/1/editor.js'
 
@@ -33,7 +33,7 @@ export const placing = [
   placed,
   // An empty file has nothing else to show where one types.
   EditorView.editorAttributes.compute([placed, 'doc'], (state) =>
-    state.field(placed) || state.doc.length === 0 ? null : { class: 'md-unplaced' }),
+    state.field(placed) || state.doc.length === 0 ? {} : { class: 'md-unplaced' }),
   EditorView.domEventObservers({
     click(e, view) {
       if (e.button === 0 && !(e.target instanceof Element && e.target.closest('.md-link, button'))) now(view)

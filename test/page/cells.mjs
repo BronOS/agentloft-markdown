@@ -286,7 +286,7 @@ test('the file changes on disk while one types in a cell', async ({ doc }) => {
   expect(await doc.text()).toContain('z')
 })
 
-test('a row that begins like the open one is put above it on disk, or takes its place: the next key goes into the own row', async ({ doc }) => {
+test('a row that begins like the open one comes above it on disk, or takes its place: the next key goes into the own row', async ({ doc }) => {
   const at = (/** @type {string} */ rows) => `| Status | Task |\n|---|---|\n${rows}\nText\n`
   const mine = '| open | write docs |\n'
   await doc.open(at(`${mine}| done | release |\n`))

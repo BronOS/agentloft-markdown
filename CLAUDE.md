@@ -79,9 +79,10 @@ daemon built.
   not at the whole tree. The tables are all known, so `found.js` looks at the blocks beside the change, and only shifts the others; it goes
   through all of the tree when the parser comes further, and while somebody writes a table as text (`test/found.test.mjs`).
 - **A place that is kept goes along with every change, and is asked again right before it is used.** Other programs write to the file while
-  a menu is open, a cell is typed in or a picture is saved. When what stood there is gone, the thing closes or does nothing; only a picture
-  that is saved already goes to a place near by, and never into a word, code, an address or a cell that is another one's. What an undo has
-  to know goes into the history (`invertedEffects` in `carry.js`), which maps it along.
+  a menu is open, a cell is typed in or a picture is saved. A row of a table is known by all of its cells and by its neighbours, never by
+  its place (`cellAfter`). When what stood there is gone, the thing closes or does nothing; only a picture that is saved already goes to a
+  place near by, and never into a word, code, an address or a cell that is another one's. What an undo has to know goes into the history
+  (`invertedEffects` in `carry.js`), which maps it along.
 - A text over 5,000,000 letters or with a table of more than 5,000 cells opens in Source (`test/page/big.mjs`). Both limits are measured,
   the numbers are in `view/big.js`: measure again before you change one. That choice is never kept, and what the person chose for the file
   before comes first.
