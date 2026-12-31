@@ -16,6 +16,9 @@ in `docs/plans/`. It needs agentloft 0.12.0.
   and what is deleted out of the marks at the edge of a line. `blocks.js` has code, callouts and the properties at the top, `headings.js`
   the document's headings and what is folded, `still.js` keeps the caret's line in place when the parser comes to the text around it.
   `refs.js` finds the address of a link or a picture, also one that stands on a line of its own (`[id]: address`).
+- `view/tables/edits.js`: a table read out of the text, and its edits as plain functions: changes out, no page. An outer pipe is added only
+  where the row would be no row without it. `test/edits.test.mjs` tries thousands of random tables; after a change there run it once with
+  many more (`seed <= 200000`, half a minute).
 - `view/links.js`: what an address means, `follow.js`: a click or a key opens it, `there.js`: which files on the screen are there,
   `pictures.js`: pictures, loaded and given back.
 - `view/outline.js`: the outline, a menu of the headings. `menu.js` has the keys of a menu, and the small one beside a word.
