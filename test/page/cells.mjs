@@ -686,24 +686,20 @@ test('a heading folds over a table, also from a cell of it', async ({ doc }) => 
 
 // ── The edges of the file, and tables beside tables ──
 
-test('a file that is only a table: one gets out at both ends', async ({ doc }) => {
+test('a file that is only a table: an arrow alone never changes it', async ({ doc }) => {
   const only = '| a | b |\n|---|---|\n| c | d |'
   await doc.open(only)
   await cell(doc, 1, 1).click()
   await doc.press('Escape')
   await isOn(doc, 'none')
-  expect(await doc.text()).toBe(only)
-  await cell(doc, 1, 1).click()
-  await doc.press('ArrowDown')
-  await isOn(doc, 'text')
-  await doc.type('end')
-  expect(await doc.text()).toBe(`${only}\n\nend`)
+  await end(doc, 1, 1)
+  await doc.press('ArrowDown', 'ArrowRight')
+  await isOn(doc, '1,1')
   await cell(doc, 0, 0).click()
-  await doc.press('ArrowUp')
-  await isOn(doc, 'text')
-  await doc.type('top')
-  expect(await doc.text()).toBe(`top\n${only}\n\nend`)
-  await expect(table(doc).locator('tr')).toHaveCount(2)
+  await doc.press('Home', 'ArrowUp', 'ArrowLeft')
+  await isOn(doc, '0,0')
+  expect(await doc.text()).toBe(only)
+  expect(await doc.edited()).toBe(null)
 })
 
 test('two tables with only an empty line between them', async ({ doc }) => {

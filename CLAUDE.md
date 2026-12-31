@@ -54,6 +54,9 @@ daemon built.
   read and a change on disk are the document's alone. Which cell is open says the document's selection. The open cell's element is never moved on
   the page while the table changes around it, or Safari loses the caret. Whatever is typed, the table keeps its shape and its other cells
   (`test/page/cells.mjs`, a random test among them).
+- Whatever key or command deletes, a table beside it stays as it is: `kept` in `view/tables/found.js` looks at the change, and no list of
+  keys does (`test/page/rules.mjs`). What is selected in a drawn table is one cell's or all of the table, so that one sees it (`heldIn`).
+  An arrow never changes the file: a line beside a table at the file's edge is made by ⌘Enter or a click there.
 - A key costs no more in a file of 10,000 lines than in a short one (`test/page/budget.mjs`): what runs with each key looks at the screen,
   not at the whole tree.
 - A button that asks agentloft for something (Copy, a link) must let the press bring the keys into the page when they are elsewhere: a click

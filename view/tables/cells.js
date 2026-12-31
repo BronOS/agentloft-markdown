@@ -13,10 +13,10 @@ import { refs } from '../live/refs.js'
 import { heard } from '../there.js'
 import { drawAgain, drawCell, tdOf } from './drawn.js'
 import { addRow, around, endOf, fromSource, mended, sameCell } from './edits.js'
-import { apart, canType, chosen, foundAt, fromCell, placeAt, tableOf, tables } from './found.js'
+import { apart, canType, chosen, foundAt, fromCell, heldIn, kept, placeAt, tableOf, tables } from './found.js'
 import { handlesOf, onHandle } from './handles.js'
 
-const { Annotation, EditorSelection, EditorState, Prec, Transaction } = sdk.state
+const { Annotation, ChangeSet, EditorSelection, EditorState, Prec, Transaction } = sdk.state
 const { Decoration, Direction, EditorView, MatchDecorator, ViewPlugin, WidgetType, keymap } = sdk.view
 const { cursorDocEnd, cursorDocStart, cursorPageDown, cursorPageUp, isolateHistory, redo, selectAll, standardKeymap, undo, undoSelection,
   redoSelection } = sdk.commands
@@ -53,7 +53,18 @@ const fromDoc = Annotation.define()
 const fits = EditorState.transactionFilter.of((tr) => {
   if (!tr.docChanged || tr.annotation(fromDoc)) return tr
   const changes = mended(tr.newDoc.toString())
-  return changes.length === 0 ? tr : [tr, { changes, sequential: true }]
+  if (changes.length === 0) return tr
+  const { doc } = tr.startState
+  if (tr.isUserEvent('delete') && ChangeSet.of(changes, tr.newDoc.length).apply(tr.newDoc).eq(doc)) {
+    // One of the two `\\` right before a pipe: the other one would take the pipe, and got its `\` back. They are one sign, and go as one.
+    let at = -1
+    tr.changes.iterChangedRanges((from) => { at = from })
+    const pair = [...doc.toString().matchAll(/\\[^]/g)].find(({ 0: all, index }) => all === '\\\\' && index <= at && at < index + 2)
+    if (pair !== undefined) {
+      return { changes: { from: pair.index, to: pair.index + 2 }, selection: { anchor: pair.index }, userEvent: 'delete' }
+    }
+  }
+  return [tr, { changes, sequential: true }]
 })
 
 /** `\|` and `<br>` in a cell, as what they stand for. */
@@ -105,6 +116,18 @@ const wrap = (mark) => (ed) => {
 const onlyChosen = EditorView.domEventHandlers({
   copy: (_, ed) => ed.state.selection.main.empty,
   cut: (_, ed) => ed.state.selection.main.empty,
+})
+
+/** Undo and Redo of a menu, the app's or the browser's, come without a key. They are the document's too. @param {View} view */
+const ofMenu = (view) => EditorView.domEventHandlers({
+  beforeinput(e) {
+    const run = { historyUndo: undo, historyRedo: redo }[e.inputType]
+    if (run === undefined) return false
+    // The browser has something of its own to undo in the cell, which is not what the document did.
+    e.preventDefault()
+    run(view)
+    return true
+  },
 })
 
 /** A cell that one gets into is asked to be seen so. */
@@ -225,6 +248,8 @@ class Cells {
   settle() {
     const { view } = this
     if (this.over || !view.hasFocus || !canType(view.state)) return
+    const held = heldIn(view.state)
+    if (held !== null) return view.dispatch({ selection: held })
     const [to, { main }, on] = [chosen(view.state), view.state.selection, this.now]
     // One that its row does not have yet cannot be told from the one before it.
     if (on !== null && !on.gone && main.empty && main.head === on.from && view.contentDOM.contains(on.td)) this.select(main)
@@ -281,7 +306,7 @@ class Cells {
       const place = placeAt(view.state, on.from)
       const row = place?.table.rows[on.r]
       if (!place || !row) return
-      const more = around(place.table, on.r, on.c, text)
+      const more = around(place.table, on.r, on.c, text, on.to)
       if (more.start !== '') changes.push({ from: row.from, to: row.from, insert: more.start })
       if (more.before !== '') changes.push({ from: on.from, to: on.from, insert: more.before })
       const all = trs.slice(1).reduce((done, tr) => done.compose(tr.changes), /** @type {any} */ (trs[0]).changes)
@@ -325,7 +350,7 @@ class Cells {
     if (tdOf(view, found.from, r, c) === null) view.dispatch({ effects: EditorView.scrollIntoView(place.from) })
     const td = tdOf(view, found.from, r, c)
     if (td === null) return false
-    if (this.now?.td !== td) {
+    if (this.now?.td !== td || this.now.gone) {
       const was = this.now
       const name = fromSource(table.rows[0]?.cells[c]?.text ?? '').trim() || `Column ${c + 1}`
       const ed = this.editor(view.state.sliceDoc(place.from, to), r > 0 ? `${name}, row ${r}` : name)
@@ -333,7 +358,9 @@ class Cells {
       td.replaceChildren(ed.dom)
       td.classList.add('md-on')
       ed.focus()
-      if (was !== null) this.drop(was)
+      // Of a cell that is gone the element may be this one's now.
+      if (was?.td === td) was.ed.destroy()
+      else if (was !== null) this.drop(was)
     }
     this.select(where, press)
     if (this.now) reveal(view, this.now.td, NEAREST)
@@ -370,6 +397,7 @@ class Cells {
           looks,
           EditorView.lineWrapping,
           onlyChosen,
+          ofMenu(this.view),
           // The key to the table's handles.
           EditorView.contentAttributes.of({ 'aria-label': label, 'aria-keyshortcuts': mac ? 'Meta+/' : 'Control+/' }),
           Prec.highest(keymap.of(this.keys())),
@@ -453,25 +481,30 @@ class Cells {
     return { found, table: tableOf(this.view.state, found), r: on.r, c: on.c }
   }
 
-  /**
-   * Out of the table, to the line before or after it. At the end of the file a new line is made, but for Escape.
-   * @param {boolean} up @param {boolean} [make]
-   */
-  out(up, make = true) {
+  /** Out of the table, to the line before or after it. At an edge of the file there is none, and one stays. @param {boolean} up */
+  out(up) {
     const { found: { from, to } } = this.here()
-    const { doc } = this.view.state
-    const event = { userEvent: 'input', scrollIntoView: true }
     if (up && from > 0) this.view.dispatch({ selection: { anchor: from - 1 }, scrollIntoView: true })
-    else if (!up && to < doc.length) this.view.dispatch({ selection: { anchor: to + 1 }, scrollIntoView: true })
-    else if (make && up) this.view.dispatch({ changes: { from: 0, insert: '\n' }, selection: { anchor: 0 }, ...event })
-    else if (make) this.view.dispatch({ changes: { from: to, insert: '\n' }, selection: { anchor: to + 1 }, ...event })
-    else if (from > 0) this.view.dispatch({ selection: { anchor: from - 1 }, scrollIntoView: true })
-    else {
-      // There is only the table: nothing has the keys then.
-      const { ed } = /** @type {Open} */ (this.now)
-      this.close(false)
-      ed.contentDOM.blur()
-    }
+    else if (!up && to < this.view.state.doc.length) this.view.dispatch({ selection: { anchor: to + 1 }, scrollIntoView: true })
+    return true
+  }
+
+  /** Escape: to a line beside the table, below it when there is one. */
+  leaveKeys() {
+    const { found: { from, to } } = this.here()
+    if (to < this.view.state.doc.length) return this.out(false)
+    if (from > 0) return this.out(true)
+    // There is only the table: nothing has the keys then.
+    const { ed } = /** @type {Open} */ (this.now)
+    this.close(false)
+    ed.contentDOM.blur()
+    return true
+  }
+
+  /** On to an empty line right above or below the table, which is made when there is none. @param {boolean} up */
+  beside(up) {
+    const { found } = this.here()
+    lineBeside(this.view, found, up)
     return true
   }
 
@@ -594,6 +627,7 @@ class Cells {
           return true
         },
       },
+      { key: 'Mod-Enter', run: () => this.beside(false), shift: () => this.beside(true) },
       { key: 'ArrowDown', run: upDown(true) },
       { key: 'ArrowUp', run: upDown(false) },
       { key: 'ArrowRight', run: side(true) },
@@ -653,7 +687,7 @@ function escape(view) {
   if (onHandle()) return onHandle()?.back() ?? false
   const plugin = view.plugin(cells)
   if (!plugin?.now?.ed.hasFocus) return false
-  return closeSearchPanel(view) || plugin.out(false, false)
+  return closeSearchPanel(view) || plugin.leaveKeys()
 }
 
 // ── On the screen ──
@@ -696,8 +730,42 @@ const toCell = EditorView.scrollHandler.of((view, range, how) => {
 // ── From the text into a table ──
 
 /**
- * A key at a table's edge enters it. Nothing of its lines is deleted from outside.
- * @param {boolean} down @param {'line' | 'side' | 'delete'} by @returns {(view: View) => boolean}
+ * The caret goes to an empty line right above or below a table, and makes it when there is none.
+ * @param {View} view @param {Found} found @param {boolean} up
+ */
+function lineBeside(view, { from, to }, up) {
+  const { doc } = view.state
+  const next = up ? (from > 0 ? doc.lineAt(from - 1) : null) : to < doc.length ? doc.lineAt(to + 1) : null
+  view.focus()
+  if (next?.length === 0) return view.dispatch({ selection: { anchor: next.from }, scrollIntoView: true })
+  const at = up ? from : to
+  view.dispatch({
+    changes: { from: at, insert: '\n' },
+    selection: { anchor: up ? at : at + 1 },
+    userEvent: 'input',
+    scrollIntoView: true,
+    annotations: isolateHistory.of('full'),
+  })
+}
+
+/** A click in the empty space above or below all lines, where the file begins or ends with a table and has no line to go to. */
+const inSpace = EditorView.domEventHandlers({
+  mousedown(e, view) {
+    const { state, contentDOM } = view
+    if (e.target !== contentDOM || e.button !== 0 || e.shiftKey || e.altKey || e.metaKey || e.ctrlKey || !canType(state)) return false
+    const [first, last] = [contentDOM.firstElementChild, contentDOM.lastElementChild]
+    const up = first !== null && e.clientY < first.getBoundingClientRect().top
+    if (!up && (last === null || e.clientY <= last.getBoundingClientRect().bottom)) return false
+    const found = foundAt(state, up ? 0 : state.doc.length)
+    if (found === null || (up ? found.from > 0 : found.to < state.doc.length)) return false
+    lineBeside(view, found, up)
+    return true
+  },
+})
+
+/**
+ * A key at a table's edge enters it.
+ * @param {boolean} down @param {'line' | 'side'} by @returns {(view: View) => boolean}
  */
 const into = (down, by) => (view) => {
   const { state } = view
@@ -709,9 +777,7 @@ const into = (down, by) => (view) => {
     const to = view.moveVertically(main, down).head
     if (to >= line.from && to <= line.to && to !== main.head) return false
   }
-  let next = down ? line.to + 1 : line.from - 1
-  // The empty line below a table keeps the text there out of it.
-  if (by === 'delete' && !down && /\S/.test(line.text) && next > 0 && state.doc.lineAt(next).length === 0) next--
+  const next = down ? line.to + 1 : line.from - 1
   const found = next < 0 || next > state.doc.length ? null : foundAt(state, next)
   if (found === null || foundAt(state, main.head) !== null) return false
   const table = tableOf(state, found)
@@ -727,6 +793,8 @@ export const drawnTables = () => [
   tables,
   cells,
   apart,
+  kept,
+  inSpace,
   toCell,
   EditorView.updateListener.of((u) => u.view.plugin(cells)?.after(u)),
   EditorView.domEventObservers({
@@ -738,8 +806,6 @@ export const drawnTables = () => [
     { key: 'ArrowUp', run: into(false, 'line') },
     { key: 'ArrowRight', run: aside(true) },
     { key: 'ArrowLeft', run: aside(false) },
-    { key: 'Backspace', run: into(false, 'delete') },
-    { key: 'Delete', run: into(true, 'delete') },
     // The SDK's editor hears this key before a cell does.
     { key: 'Escape', run: escape },
   ])),

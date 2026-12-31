@@ -263,6 +263,11 @@ export function drawAgain(view) {
     const [is, found] = [shown.get(/** @type {HTMLElement} */ (dom)), foundAt(view.state, view.posAtDOM(dom))]
     if (is === undefined || found === null) continue
     const { rows } = tableOf(view.state, found)
+    // What is found in the line of dashes is in no cell, so all of the table is marked.
+    const { main } = view.state.selection
+    const all = searchPanelOpen(view.state) && !main.empty && main.from >= found.from && main.to <= found.to
+      && !rows.some((row) => row.cells.some((c) => main.from < c.to && main.to > c.from))
+    dom.classList.toggle('md-hit', all)
     is.grid.forEach((row, r) => row.forEach((td, c) => {
       if (td !== on?.td) drawCell(view, td, rows[r]?.cells[c], is.widget.fixed, false)
     }))

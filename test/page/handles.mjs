@@ -105,7 +105,8 @@ const ACTS = [
   ['column', 2, 1, 'Align right', [HEAD, '|---|---:|---|', A, B, C], '2,1'],
   ['column', 2, 1, 'Line up the table', ['| Name  | Work   | Notes  |', '| ----- | ------ | ------ |', '| Alpha | 1 day  | first  |',
     '| Beta  | 2 days | second |', '| Gamma | 3 days | third  |'], '2,1'],
-  ['column', 2, 2, 'Delete the column', ['| Name | Work |', '|---|---|', '| Alpha | 1 day |', '| Beta | 2 days |', '| Gamma | 3 days |'], '2,1'],
+  ['column', 2, 2, 'Delete the column', ['| Name | Work |', '|---|---|',
+    '| Alpha | 1 day |', '| Beta | 2 days |', '| Gamma | 3 days |'], '2,1'],
 ]
 for (const [kind, r, c, words, rows, at] of ACTS) {
   test(`${words}, from the ${kind} at ${r},${c}: one step, and undo goes back to the cell`, async ({ doc }) => {

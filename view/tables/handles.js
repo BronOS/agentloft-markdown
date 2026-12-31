@@ -84,7 +84,8 @@ export class Handles {
     this.column = button('md-ch', 'grip', 'Column', () => this.menu('column'))
     this.row = button('md-rh', 'grip', 'Row', () => this.menu('row'))
     const more = [
-      button('md-ac', 'plus', 'Add a column', () => this.act((_, t) => addColumn(t, t.width), (t) => ({ r: 0, c: t.width }), 'input.table')),
+      button('md-ac', 'plus', 'Add a column',
+        () => this.act((_, t) => addColumn(t, t.width), (t) => ({ r: 0, c: t.width }), 'input.table')),
       button('md-ar', 'plus', 'Add a row',
         () => this.act((s, t) => addRow(s, t, t.rows.length), (t) => ({ r: t.rows.length, c: 0 }), 'input.table')),
     ]
@@ -285,7 +286,8 @@ export class Handles {
       icon: side,
       words,
       on: (align[c] ?? 'left') === side,
-      press: () => void this.act((_, t) => alignColumn(t, c, side), (_, { r }) => ({ r, c }), 'input.table', { kind: 'column', same: true }),
+      press: () => void this.act((_, t) => alignColumn(t, c, side), (_, { r }) => ({ r, c }), 'input.table',
+        { kind: 'column', same: true }),
     })
     return [
       { icon: 'plus', words: 'Insert to the left', press: insert(c) },

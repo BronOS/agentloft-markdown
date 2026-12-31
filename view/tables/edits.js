@@ -310,10 +310,12 @@ export function setCell(table, r, c, text) {
 /**
  * What has to come around a cell for it to hold `text`, when the text itself is typed at its place: the pipes that its row lacks, and the
  * cells that a short row does not have. A cell that is not there yet has its place at `at`.
- * @param {Table} table @param {number} r @param {number} c @param {string} text @returns {{ start: string, before: string, after: string }}
+ * @param {Table} table @param {number} r @param {number} c @param {string} text
+ * @param {number} [to] where the text ends that it takes the place of, when that has spaces at its end that somebody typed
+ * @returns {{ start: string, before: string, after: string }}
  *   `start` goes to the row's first place, `before` and `after` right around the cell
  */
-export function around(table, r, c, text) {
+export function around(table, r, c, text, to) {
   const row = /** @type {Row} */ (table.rows[r])
   const { cells } = row
   if (c >= cells.length) {
@@ -325,7 +327,7 @@ export function around(table, r, c, text) {
   const last = c === cells.length - 1 && !row.close
   const [opens, closes] = [c === 0 && !row.open && !PLAIN.test(text), last && text.trim() === '']
   // Without a space the `\` at the end of the text would take the pipe.
-  const room = !last && escapes(text) && cell.to === cell.end
+  const room = !last && escapes(text) && (to ?? cell.to) >= cell.end
   return { start: '', before: opens ? '| ' : '', after: closes ? ' |' : room ? ' ' : '' }
 }
 
