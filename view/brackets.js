@@ -9,7 +9,7 @@ const { Decoration } = sdk.view
 const CODE = new Set(['FencedCode', 'CodeBlock', 'InlineCode', 'HTMLBlock', 'CommentBlock', 'ProcessingInstructionBlock'])
 
 /** @param {import('./live/lines.js').State} state @param {number} pos */
-export function inCode(state, pos) {
+function inCode(state, pos) {
   /** @type {import('./live/lines.js').Node | null} */
   let node = syntaxTree(state).resolveInner(pos, 1)
   // Code has a tree of its own in the one of the text, and the way up leads out of it.

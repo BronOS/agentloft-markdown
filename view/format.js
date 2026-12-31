@@ -567,7 +567,7 @@ const TYPED = { '*': 'italic', _: 'italic', '`': 'code' }
  * it is no mark, or there are no words to go around.
  * @param {State} state @param {string} sign @returns {Done | null}
  */
-export function wrapped(state, sign) {
+function wrapped(state, sign) {
   const kind = TYPED[sign]
   if (kind === undefined) return null
   const words = chosenWords(state)
@@ -626,7 +626,7 @@ export function looksOf(state) {
  * is words again. An address that is selected gets words. Null where no link can be.
  * @param {State} state @returns {Done | null}
  */
-export function link(state) {
+function link(state) {
   const { main } = state.selection
   const { empty, from: first, to: last } = main
   const pieces = piecesOf(state, first, last)

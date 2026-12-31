@@ -149,9 +149,9 @@ export class Corner extends WidgetType {
     copy.textContent = 'Copy'
     // Its word changes when it is done.
     copy.setAttribute('aria-live', 'polite')
-    // The keys stay in the text. When they are not in this page they come to it: agentloft takes a click for one in this page only then,
+    // The keys stay in the text, or in a cell. When they are not in this page they come to it: agentloft takes a click for one in this page only then,
     // and else asks before it copies.
-    copy.addEventListener('mousedown', (e) => { if (view.hasFocus) e.preventDefault() })
+    copy.addEventListener('mousedown', (e) => { if (document.hasFocus()) e.preventDefault() })
     copy.addEventListener('click', () => {
       const block = codeAt(view.state, view.posAtDOM(out))
       if (block === null) return

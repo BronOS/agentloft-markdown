@@ -16,8 +16,8 @@ const { syntaxTree } = sdk.language
 /** Whether the caret or the selection touches this part of the text. @typedef {(from: number, to: number) => boolean} Touched */
 
 /** How far a list moves its words to the right, in pixels, and a quote. */
-export const ITEM = 24
-export const QUOTE = 19
+const ITEM = 24
+const QUOTE = 19
 
 /**
  * A mark at the start of a line. It ends where the words begin that stand `at` pixels from the text's edge.
@@ -219,7 +219,7 @@ export function tickAt(state, pos) {
 export const isTicked = (state, box) => state.sliceDoc(box, box + 1) !== ' '
 
 /** The box of a task whose `- [ ]` is not shown. */
-export class Box extends WidgetType {
+class Box extends WidgetType {
   /**
    * @param {boolean} ticked @param {string} words @param {number} at
    * @param {((view: View, pos: number) => void) | null} tick null: nobody can tick it

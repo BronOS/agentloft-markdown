@@ -7,6 +7,7 @@ import * as sdk from '/sdk/1/editor.js'
 import { wordsIn } from './format.js'
 import { meaningOf } from './links.js'
 import { addressOf } from './live/refs.js'
+import { MOST_CELLS } from './big.js'
 import { textAt } from './near.js'
 import { picturesOf, savePictures } from './saving.js'
 import { parsedTo, tableAt, tableFromCells } from './tables/edits.js'
@@ -25,9 +26,7 @@ const { syntaxTree } = sdk.language
 
 // ── What is on the clipboard ──
 
-/** More cells than this are plain text. So many are drawn within half a second. */
-const MOST_CELLS = 20_000
-/** Nor is more HTML than this read, in letters. */
+/** More cells than Live is quick with are plain text (`MOST_CELLS`), and no more HTML than this is read, in letters. */
 const MOST_HTML = 8_000_000
 
 /** What nobody reads on the page that it comes from. */
@@ -117,7 +116,7 @@ const parsed = (html) => new DOMParser().parseFromString(html, 'text/html')
  * The cells of a copied table. Null when there is anything else to read: more than one table, one in another, words beside it, or code.
  * @param {string} html @returns {Sheet | null}
  */
-export function sheetOf(html) {
+function sheetOf(html) {
   if (html.length > MOST_HTML || !/<t[dh][\s>]/i.test(html)) return null
   const { body } = parsed(html)
   const [table, more] = body.querySelectorAll('table')

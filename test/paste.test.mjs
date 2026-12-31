@@ -5,6 +5,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import * as sdk from '/sdk/1/editor.js'
 import { stateOf } from '../testkit/node.mjs'
+import { MOST_CELLS } from '../view/big.js'
 import { meaningOf } from '../view/links.js'
 import { refs } from '../view/live/refs.js'
 import { gridOf, linkOver, tableIn } from '../view/paste.js'
@@ -43,6 +44,9 @@ test('merged cells have their words in the first place, and nothing is left at t
   // Too many, and that is known before they are all made.
   assert.equal(gridOf(Array.from({ length: 1000 }, () => Array.from({ length: 1000 }, () => cell('x', 1000, 1000)))), null)
   assert.equal(gridOf(Array.from({ length: 10_001 }, () => [cell('x'), cell('y')])), null)
+  // No more than a file may have that opens in Live.
+  assert.equal(gridOf(Array.from({ length: MOST_CELLS / 2 }, () => [cell('x'), cell('y')]))?.length, MOST_CELLS / 2)
+  assert.equal(gridOf(Array.from({ length: MOST_CELLS / 2 + 1 }, () => [cell('x'), cell('y')])), null)
 })
 
 const TWO = { title: '', cells: [['a', 'b'], ['c', 'd']] }

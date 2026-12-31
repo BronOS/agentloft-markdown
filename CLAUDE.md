@@ -8,8 +8,10 @@ in `docs/plans/`. It needs agentloft 0.12.0.
 ## Layout
 
 - `view/`: the page, all of the plugin. `doc.html`, `doc.css` and `doc.js` put it together: the SDK's editor with our extensions.
-  `modes.js` has the modes: one compartment, `modeOf(state)` for what draws. How a mode looks is in `doc.css`, by `data-mode` on the
-  editor.
+  `modes.js` has the modes: one compartment with the extensions of each. What draws asks whether the text can be typed in
+  (`editable`, `readOnly`), and not for the mode. How a mode looks is in `doc.css`, by `data-mode` on the editor.
+- `view/held.js`: a place that is kept while the document changes, for the outline, a link's menu and folded parts. `near.js` is the same
+  for a picture that is being saved, with a place near by when its own is gone.
 - `view/live/`: what is drawn in Live and Reading. `draw.js` is the editor's plugin: what is on the screen, where marks show, the mouse
   held, ticking. `lines.js` reads a line (heading, list, box, quote, rule) and hangs its marks beside the words; `marks.js` has the pieces
   inside a line. Hidden marks stay in the page (`md-off`, `md-hang`), so that the words neither move nor part; `edges.js` keeps the caret
@@ -19,7 +21,8 @@ in `docs/plans/`. It needs agentloft 0.12.0.
   `refs.js` finds the address of a link or a picture, also one that stands on a line of its own (`[id]: address`).
 - `view/tables/`: `found.js` knows every table of the text and draws it in place of its lines, `drawn.js` is what one sees of it, `cells.js`
   the one cell that is typed in, with an editor of its own. `handles.js` has what lies around a table: the handles to drag and with a menu,
-  and the `+`. `made.js` knows the first cell of a table that Enter just made. All of it goes through `edit` in `cells.js`: one change, one step to undo, and the caret in the cell where one goes on.
+  and the `+`. `made.js` knows the first cell of a table that Enter just made. All of it goes through `edit` in `cells.js`: one change,
+  one step to undo, and the caret in the cell where one goes on.
 - `view/tables/edits.js`: a table read out of the text, and its edits as plain functions: changes out, no page. An outer pipe is added only
   where the row would be no row without it. `test/edits.test.mjs` tries thousands of random tables; after a change there run it once with
   many more (`seed <= 200000`, half a minute).
@@ -69,10 +72,16 @@ daemon built.
   other cells (`test/page/cells.mjs`, a random test among them).
 - Whatever the person changes beside a table, the table stays as it is: `kept` in `view/tables/found.js` looks at what the change leaves,
   and no list of keys does (`test/page/rules.mjs`). A deletion spares the lines between them, and anything else gets an empty line there.
+  What the find bar replaces in a table is written as its cells have it (`replaced`, `test/found.test.mjs`).
   What is selected in a drawn table is one cell's or all of the table, so that one sees it (`heldIn`).
   An arrow never changes the file: a line beside a table at the file's edge is made by ⌘Enter or a click there.
 - A key costs no more in a file of 10,000 lines than in a short one (`test/page/budget.mjs`): what runs with each key looks at the screen,
-  not at the whole tree.
+  not at the whole tree. The tables are all known, so `found.js` looks at the blocks beside the change, and only shifts the others; it goes
+  through all of the tree when the parser comes further, and while somebody writes a table as text (`test/found.test.mjs`).
+- **A place that is kept goes along with every change, and is asked again right before it is used.** Other programs write to the file while
+  a menu is open, a cell is typed in or a picture is saved. When what stood there is gone, the thing closes or does nothing; only a picture
+  that is saved already goes to a place near by, and never into a word, code, an address or a cell that is another one's. What an undo has
+  to know goes into the history (`invertedEffects` in `carry.js`), which maps it along.
 - A text over 5,000,000 letters or with a table of more than 5,000 cells opens in Source (`test/page/big.mjs`). Both limits are measured,
   the numbers are in `view/big.js`: measure again before you change one. That choice is never kept, and what the person chose for the file
   before comes first.

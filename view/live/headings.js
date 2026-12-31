@@ -172,7 +172,7 @@ export const folded = StateField.define({
 })
 
 /** @param {State} state @param {number} at */
-export const isFolded = (state, at) => state.field(folded, false)?.parts.some((p) => p.at === at) ?? false
+const isFolded = (state, at) => state.field(folded, false)?.parts.some((p) => p.at === at) ?? false
 
 /** This line is in a folded part. @param {State} state @param {number} from where it begins */
 export const isAway = (state, from) => state.field(folded, false)?.parts.some((p) => from > p.from && from <= p.to) ?? false
@@ -191,7 +191,7 @@ export function goTo(view, heading) {
 }
 
 /** @param {View} view @param {number} at the start of the heading's line @param {boolean} on */
-export function fold(view, at, on) {
+function fold(view, at, on) {
   // A part ends where the next heading begins, which may not be read yet.
   if (on) forceParsing(view, view.state.doc.length, WAIT)
   const part = on ? partAt(view.state, at, null) : null

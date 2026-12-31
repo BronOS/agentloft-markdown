@@ -862,3 +862,15 @@ test('a selection over a table is painted once', async ({ doc, page }) => {
   await doc.press('Mod+a')
   expect(new Set(await own())).toEqual(new Set(['rgba(0, 0, 0, 0)']))
 })
+
+test('Copy of a block of code and the button of a picture leave the keys in the cell', async ({ doc, page }) => {
+  await doc.open(`${DOC}\n\`\`\`\ncode\n\`\`\`\n\n![a picture](https://x.example/a.png)\n`)
+  await end(doc, 1, 0)
+  await page.locator('.md-raw').first().hover()
+  await page.getByRole('button', { name: 'Copy' }).click()
+  expect(await doc.calls('copy')).toEqual([['code']])
+  await isOn(doc, '1,0')
+  await page.locator('#text .md-picture button').click()
+  expect(await doc.calls('openLink')).toHaveLength(1)
+  await isOn(doc, '1,0')
+})

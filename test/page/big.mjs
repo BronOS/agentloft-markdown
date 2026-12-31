@@ -84,12 +84,19 @@ test('the find bar comes below the notice, and the switch stays where it is', as
 test('at the limit a key in Live still takes less than a tenth of a second', async ({ doc }) => {
   await doc.open(table(1240))
   await expect(mode(doc)).toHaveText('Live')
+  // In the middle of the table: a cell there has all the others around it.
+  const cell = doc.page.locator('.md-table tr').nth(620).locator('td').nth(1)
+  await cell.click()
+  await doc.press('End')
   const quickest = await doc.page.evaluate(async () => {
     const v = await globalThis.stand.view()
+    if (!document.activeElement?.closest('td')) throw new Error('the keys are not in the cell')
     const times = []
     for (let i = 0; i < 12; i++) {
       const start = performance.now()
-      v.dispatch({ changes: { from: 9, insert: 'x' }, selection: { anchor: 10 }, userEvent: 'input.type' })
+      document.execCommand('insertText', false, 'x')
+      // The cell's editor hears of it in a microtask.
+      await Promise.resolve()
       v.measure()
       void v.contentDOM.offsetHeight
       times.push(performance.now() - start)
@@ -97,5 +104,7 @@ test('at the limit a key in Live still takes less than a tenth of a second', asy
     }
     return Math.min(...times)
   })
+  await expect(cell).toHaveText(`two${'x'.repeat(12)}`)
+  expect(await doc.text()).toContain(`| one | two${'x'.repeat(12)} | three |`)
   expect(quickest).toBeLessThan(100)
 })

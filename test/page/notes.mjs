@@ -390,7 +390,7 @@ test('a folded part says which notes are in it, and opens for the one that one g
   // Folded again it stays so, also as the note stops to stand out.
   await fold('Part two')
   await expect(more).toHaveCount(1)
-  await doc.page.waitForTimeout(1000)
+  await expect(doc.page.locator('.al-flash')).toHaveCount(0)
   await expect(more).toHaveCount(1)
   // One in another: both open.
   await doc.reveal(1)

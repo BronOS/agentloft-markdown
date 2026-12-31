@@ -77,7 +77,7 @@ const LETTER = /[\p{L}\p{N}]/u
  * @param {string} old @param {number} at @param {string} now @param {number} mapped where it is by the changes alone
  * @param {boolean} other hardly a letter of the words is left
  */
-export function inWords(old, at, now, mapped, other) {
+function inWords(old, at, now, mapped, other) {
   const { length } = now
   if (mapped <= 0 || mapped >= length) return Math.max(0, Math.min(mapped, length))
   if (other) return mapped * 2 < length ? 0 : length

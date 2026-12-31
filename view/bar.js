@@ -45,7 +45,7 @@ const meet = (a, b) => a.left < b.right && a.right > b.left && a.top < b.bottom 
  * @param {Box} of the selection, as much of it as one sees @param {{ width: number, height: number }} size
  * @param {Box} room @param {Box[]} taken @returns {{ left: number, top: number }}
  */
-export function spotFor(of, { width, height }, room, taken) {
+function spotFor(of, { width, height }, room, taken) {
   const left = Math.max(room.left, Math.min(of.left, room.right - width))
   const free = (/** @type {number} */ top) => top >= room.top && top + height <= room.bottom
     && !taken.some((t) => meet({ left, right: left + width, top, bottom: top + height }, t))

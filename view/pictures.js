@@ -290,7 +290,7 @@ export class Picture extends WidgetType {
       out.setAttribute('aria-label', this.words || 'Picture')
       if (this.is.stop) out.tabIndex = 0
     }
-    out.addEventListener('mousedown', (e) => { if (view.hasFocus) e.preventDefault() })
+    out.addEventListener('mousedown', (e) => { if (document.hasFocus()) e.preventDefault() })
     out.addEventListener('click', (e) => this.press(view, out, e))
     out.addEventListener('keydown', (e) => {
       if (e.key === 'Enter' && !e.repeat && e.target === out) this.press(view, out, e)
