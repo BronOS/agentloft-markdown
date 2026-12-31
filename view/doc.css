@@ -1,0 +1,42 @@
+/* The document. The look is the approved mock-up's (agentloft: docs/ux/screens/markdown.html); every colour is the person's theme.
+   CodeMirror's own styles come after this file: a rule for the editor begins with `#text`, so that it wins, and goes child by child,
+   so that it does not reach an editor inside the text. */
+
+html, body { height: 100%; }
+#page { position: relative; height: 100%; overflow: hidden; }
+#text { height: 100%; }
+
+/* The switch at the top right. */
+#tools { position: absolute; z-index: 4; top: calc(var(--below, 0px) + 8px); right: 18px; display: flex; gap: 4px; align-items: center; }
+.seg { display: flex; padding: 2px; border: 1px solid var(--al-border); border-radius: var(--al-radius-m); background: var(--al-bg-menu); }
+.seg button {
+  height: 24px; padding: 0 10px; border: 0; border-radius: 6px; background: none; color: var(--al-fg-muted); font-size: var(--al-text-s);
+}
+.seg button[aria-pressed='true'] { background: var(--al-accent-soft); color: var(--al-accent); font-weight: 600; }
+
+/* Live and Reading: a page of prose, as wide as one reads. The room left of the words is for the marks that hang there. */
+#text > .cm-editor:is([data-mode='live'], [data-mode='reading']) {
+  color: var(--al-fg);
+  background: var(--al-bg);
+  > .cm-scroller { font: 15px/1.65 var(--al-font-ui); }
+  > .cm-scroller > .cm-gutters { background: var(--al-bg); }
+  > .cm-scroller > .cm-content { max-width: 798px; margin: 0 auto; padding: 56px 0 40vh; caret-color: var(--al-fg); }
+  > .cm-scroller > .cm-content > .cm-line { padding: 0 40px 0 68px; }
+  > .cm-scroller > .cm-content > .cm-activeLine { background: none; }
+  > .cm-scroller > .cm-cursorLayer > .cm-cursor { border-left-color: var(--al-fg); }
+}
+#text > .cm-editor[data-mode='reading'] > .cm-scroller > .cm-cursorLayer { display: none; }
+
+/* Source: the file itself, its first line below the switch. */
+#text > .cm-editor[data-mode='source'] > .cm-scroller > .cm-content { padding: 48px 0 60px; }
+
+@media (max-width: 620px) {
+  #text > .cm-editor:is([data-mode='live'], [data-mode='reading']) > .cm-scroller > .cm-content > .cm-line { padding: 0 26px 0 58px; }
+}
+
+/* An agentloft without what this page needs. */
+.old { width: min(480px, 100% - 32px); margin: 48px auto; }
+
+@media (forced-colors: active) {
+  .seg button[aria-pressed='true'] { outline: 2px solid Highlight; outline-offset: -2px; }
+}

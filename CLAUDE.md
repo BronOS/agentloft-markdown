@@ -1,0 +1,44 @@
+# Markdown, a plugin for agentloft
+
+`bronos.markdown`: a `.md` file opens as a document that is read and typed in at once, one file at a time, in three modes: Live, Source,
+Reading. In the agentloft checkout (`../agentloft`): `docs/design/023-markdown/design.md` is the design, `docs/ux/screens/markdown.html`
+the approved mock-up (what it shows is what is built), `docs/plugins/guide.md` the plugin API. Change nothing there from here. The plan is
+in `docs/plans/`. It needs agentloft 0.12.0.
+
+## Layout
+
+- `view/`: the page, all of the plugin. `doc.html`, `doc.css` and `doc.js` put it together: the SDK's editor with our extensions.
+  `modes.js` has the modes: one compartment, `modeOf(state)` for what draws. How a mode looks is in `doc.css`, by `data-mode` on the
+  editor.
+- `backend/main.ts`: nothing to do; a plugin must have one.
+- `test/*.test.mjs`: plain functions, in Node (`testkit/node.mjs` lets a module of `view/` that imports the SDK's editor run there, and
+  `stateOf` gives a parsed document). `test/page/`: the page by itself. `test/bytes/`: the "no byte changes" run.
+- `testkit/page/`: the bare page. `test.mjs` gives a test `doc` (open a text, type, press, switch the mode, ask what was handed over),
+  `view.js` stands in for the window's side of `view.file`. The editor, the stylesheet and the frame's CSP are agentloft's.
+- `e2e/`: a real window on a test daemon with throwaway data. `markdown.ts` starts it: `Loft.start()`, then `project(page, files)`.
+
+## Commands
+
+The tests take their tools from the agentloft checkout: `../agentloft`, or the folder that `AGENTLOFT` names, with its client and debug
+daemon built.
+
+- `node scripts/test.mjs`: plain functions, lint, types.
+- `node scripts/test.mjs page [file] [chromium|webkit] [-g "words"]`: both engines at once when none is named.
+- `node scripts/test.mjs bytes [chromium|webkit]`: about a minute for both. After any change of what is drawn.
+- `node scripts/test.mjs e2e [file] [chromium|webkit] [-g "words"]`: only for what core alone can answer (saving, keys, links, pictures).
+
+## Rules
+
+- **The editor's text is always the file.** Drawing is decorations only; an edit is a change of the document, as small as it can be.
+- **How much to test** (the owner's rule): while working, only the tests of the code you changed; before the commit, the page tests of the
+  changed behaviour once in each engine that matters; after a small correction, only what failed or what it touches. All suites once, in
+  task 12.
+- Plain JavaScript, its types checked from JSDoc. No build step, no dependency, no code of others, and no extensions by other plugins.
+- `/sdk/1/editor.js` is imported as a namespace, never by a name: a name that an older agentloft lacks stops the page before it can say
+  so.
+- A rule of `doc.css` for the editor begins with `#text >` and goes child by child: CodeMirror's styles come later, and a table's cell has
+  an editor of its own.
+- The page has no storage, reaches no web and runs no inline script. What it keeps for its next page goes through `view.file.keep`, 1 KiB
+  at most.
+- No trace or video pictures in WebKit on a Mac: they end the login session.
+- No private data here: no names, addresses or paths of a person's computer; every text in a test is made up.

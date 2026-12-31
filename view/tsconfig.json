@@ -1,0 +1,23 @@
+{
+  // The pages are plain JavaScript, checked by their JSDoc: `node scripts/test.mjs types`, which puts the checkout it found in `paths`.
+  "compilerOptions": {
+    "target": "es2024",
+    "module": "esnext",
+    "moduleResolution": "bundler",
+    "allowJs": true,
+    "checkJs": true,
+    "strict": true,
+    "noUncheckedIndexedAccess": true,
+    "exactOptionalPropertyTypes": true,
+    "noEmit": true,
+    "skipLibCheck": true,
+    "types": [],
+    "lib": ["es2024", "esnext.disposable", "dom", "dom.iterable"],
+    "paths": {
+      "/sdk/1/view.js": ["../../agentloft/sdk/releases/1.0.0-dev/view.d.ts"],
+      "/sdk/1/real-view.js": ["../../agentloft/sdk/releases/1.0.0-dev/view.d.ts"],
+      "/sdk/1/editor.js": ["../../agentloft/sdk/releases/1.0.0-dev/editor.d.ts"]
+    }
+  },
+  "include": [".", "../testkit/page/view.js"]
+}

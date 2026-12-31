@@ -1,0 +1,72 @@
+// The three ways one text is shown: Live, Source and Reading. The editor stays the same one, with its text, its caret, what can be
+// undone and what is not saved yet; one compartment of it changes. How each mode looks is in `doc.css`, by `data-mode`.
+
+// The whole module, and never a part of it by its name: a name that an older agentloft does not have would stop the page from loading.
+import * as sdk from '/sdk/1/editor.js'
+
+const { Compartment, EditorState, Facet, Prec } = sdk.state
+const { EditorView, highlightActiveLineGutter, lineNumbers } = sdk.view
+
+/** @typedef {'live' | 'source' | 'reading'} Mode */
+
+const isMode = (/** @type {unknown} */ m) => m === 'live' || m === 'source' || m === 'reading'
+
+/** @type {import('/sdk/1/editor.js').state.Facet<Mode, Mode>} */
+const shown = Facet.define({ combine: (all) => all[0] ?? 'live' })
+const box = new Compartment()
+
+/** What the text is shown as. @param {import('/sdk/1/editor.js').state.EditorState} state */
+export const modeOf = (state) => state.facet(shown)
+
+/** @param {Mode} mode @returns {import('/sdk/1/editor.js').state.Extension} */
+function only(mode) {
+  const all = [shown.of(mode), EditorView.editorAttributes.of({ 'data-mode': mode })]
+  // Last of all extensions, so the numbers stand where the SDK's own do: between the notes' numbers and the text.
+  if (mode === 'source') return [...all, Prec.lowest([lineNumbers(), highlightActiveLineGutter()])]
+  // Of a file that can be changed only Reading says that it cannot; of any other the SDK's editor does it in each mode.
+  if (mode === 'reading') return [...all, EditorState.readOnly.of(true), EditorView.editable.of(false)]
+  return all
+}
+
+/** The modes as an extension of the editor. @param {Mode} mode the first one */
+export const modes = (mode) => [EditorView.lineWrapping, box.of(only(mode))]
+
+/**
+ * Shows the text as `mode`. The line of the caret stays where it is on the screen, and when the caret is not in sight, the first one there.
+ * @param {import('/sdk/1/editor.js').view.EditorView} view
+ * @param {Mode} mode
+ */
+export function showAs(view, mode) {
+  if (modeOf(view.state) === mode) return
+  const { scrollTop } = view.scrollDOM
+  const { top, bottom } = view.scrollDOM.getBoundingClientRect()
+  const caret = view.state.selection.main.head
+  const at = view.coordsAtPos(caret)
+  const seen = at !== null && at.top >= top && at.bottom <= bottom
+  const { left } = view.contentDOM.getBoundingClientRect()
+  const pos = seen ? caret : view.posAtCoords({ x: left, y: top + view.defaultLineHeight / 2 }, false)
+  const y = (seen ? at : view.coordsAtPos(pos))?.top ?? top
+  // Who is at the very top stays there: the first line does not begin at the same height in each mode.
+  const to = EditorView.scrollIntoView(pos, scrollTop > 0 ? { y: 'start', yMargin: y - top } : { y: 'nearest' })
+  const typing = view.hasFocus
+  view.dispatch({ effects: [box.reconfigure(only(mode)), to] })
+  // An element that begins or ends to be typed in may lose the keys.
+  if (typing && !view.hasFocus) view.focus()
+}
+
+/**
+ * What a page keeps for the next one: how the file is shown, and what ⌘E goes back to from Source.
+ * @typedef {{ mode: Mode, back: Mode }} Kept
+ */
+
+/** @param {unknown} kept what an earlier page kept; anything else is a file that is new here @returns {Kept} */
+export function begin(kept) {
+  const { mode, back } = /** @type {Record<string, unknown>} */ (typeof kept === 'object' && kept !== null ? kept : {})
+  return /** @type {Kept} */ ({ mode: isMode(mode) ? mode : 'live', back: isMode(back) && back !== 'source' ? back : 'live' })
+}
+
+/** After a change to `to`. @param {Kept} was @param {Mode} to @returns {Kept} */
+export const next = (was, to) => ({ mode: to, back: to === 'source' ? was.back : to })
+
+/** What ⌘E shows: Source, and from there what was before it. @param {Kept} now @returns {Mode} */
+export const other = (now) => (now.mode === 'source' ? now.back : 'source')

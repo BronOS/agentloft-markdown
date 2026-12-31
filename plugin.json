@@ -1,0 +1,16 @@
+{
+  "api": 2,
+  "id": "bronos.markdown",
+  "name": "Markdown",
+  "version": "1.0.0",
+  "sdk": "^1.0",
+  "scope": "app",
+  "main": "backend/main.ts",
+  "description": "Opens a Markdown file as a document that you read and type in at once. Its tables, links and checkboxes are drawn, and the file stays plain Markdown.",
+  "author": "BronOS",
+  "icon": "pen",
+  "contributes": {
+    "views": [{ "id": "doc", "page": "view/doc.html", "title": "Markdown", "hosts": ["file"] }],
+    "openers": [{ "id": "doc", "title": "Markdown", "view": "doc", "files": [".md", ".markdown"], "write": true }]
+  }
+}
