@@ -181,7 +181,7 @@ test('a date is written as the file has it, and cleared', async ({ doc }) => {
   await value(doc, 'when').fill('2027-01-04T15:45:10')
   await text(doc, from.replace('2026-12-29', '2027-02-03').replace('14:30:20', '15:45:10'))
   await value(doc, 'updated').fill('')
-  await text(doc, from.replace('updated: 2026-12-29', 'updated:').replace('14:30:20', '15:45:10'))
+  await text(doc, from.replace('updated: 2026-12-29', 'updated: ').replace('14:30:20', '15:45:10'))
 })
 
 test('a day that there is not stays out of the file, and the field does not keep it', async ({ doc, page }) => {
@@ -278,7 +278,7 @@ test('a name is changed alone, and one that is there is refused', async ({ doc }
   await doc.press('Mod+a')
   await doc.type('effort')
   await doc.press('Tab')
-  await expect(toast(doc)).toContainText('There is already a “effort” here, so the name stays “state”')
+  await expect(toast(doc)).toContainText('There is already a “effort” here and the name stays “state”')
   await expect(nameOf(doc, 'state')).toHaveValue('state')
   await nameOf(doc, 'state').click()
   await doc.press('End')
@@ -630,7 +630,7 @@ test('a name that is being typed stays while others write', async ({ doc }) => {
 // ── Another program writes at the same time ──
 
 const WAS = '---\na: 2\nb: important\n---\nWords\n'
-const lost = (doc, words) => expect(toast(doc)).toContainText(`what you typed is not in it: “${words}”`)
+const lost = (doc, words) => expect(toast(doc)).toContainText(`what you typed is not in the file: “${words}”`)
 
 test('a menu goes with the row that it was opened for', async ({ doc, page }) => {
   await doc.open(WAS)
@@ -709,7 +709,7 @@ test('a box, a day and a cross write nothing for a row that is gone', async ({ d
         el.dispatchEvent(new Event('input'))
       } else el.click()
     }, [name, act, gone])
-    await expect(toast(doc)).toContainText('so nothing was done')
+    await expect(toast(doc)).toContainText(`“${name}” changed in the file meanwhile`)
     await text(doc, gone)
   }
   // Ticked by somebody else between the press and the click: nobody meant to take that back.
@@ -784,6 +784,203 @@ test('dashes that somebody else wrote over take the name along, and say so', asy
   }
 })
 
+/** Something in the page, and in the same moment another text on the disk: no hand is so fast, and a test need not be. */
+const between = (doc, now, find, act) => doc.page.evaluate(([to, sel, how]) => {
+  const el = document.querySelector(sel)
+  const fire = (type) => el.dispatchEvent(new PointerEvent(type, { bubbles: true, button: 0 }))
+  if (how === 'press') fire('pointerdown')
+  if (how === 'leave') el.blur()
+  globalThis.stand.disk(to)
+  if (how === 'press') {
+    fire('pointerup')
+    el.click()
+  }
+}, [now, find, act])
+
+test('what is begun on a value goes to no other one that came meanwhile', async ({ doc, page }) => {
+  // The words are typed, and before they are looked at the list is none any more.
+  await doc.open('---\ntags: [x]\nday: 2026-12-29\n---\nWords\n')
+  await value(doc, 'tags').focus()
+  await doc.type('pending')
+  const none = '---\ntags: disabled\nday: 2026-12-29\n---\nWords\n'
+  await between(doc, none, '.md-chips input', 'leave')
+  await lost(doc, 'pending')
+  await text(doc, none)
+  // And while they are still typed.
+  await doc.disk('---\ntags: [x]\nday: 2026-12-29\n---\nWords\n')
+  await value(doc, 'tags').focus()
+  await doc.type('waiting')
+  await doc.disk(none)
+  await lost(doc, 'waiting')
+  // The calendar shows the old day.
+  await value(doc, 'day').click({ position: { x: 14, y: 15 } })
+  const now = none.replace('2026-12-29', '2027-01-15')
+  await doc.disk(now)
+  await value(doc, 'day').evaluate((el) => {
+    el.value = '2026-12-30'
+    el.dispatchEvent(new Event('input', { bubbles: true }))
+  })
+  await expect(toast(doc)).toContainText('“day” changed in the file meanwhile')
+  await expect(value(doc, 'day')).toHaveValue('2027-01-15')
+  await text(doc, now)
+  // The two look the same, and one is a number.
+  await doc.disk('---\ntags: [1, "1"]\n---\nWords\n')
+  await expect(row(doc, 'tags').locator('.al-chip')).toHaveCount(2)
+  await between(doc, '---\ntags: ["1", 1]\n---\nWords\n', '[data-part=cross]', 'press')
+  await expect(toast(doc)).toContainText('“tags” changed in the file meanwhile, so nothing was done')
+  await text(doc, '---\ntags: ["1", 1]\n---\nWords\n')
+  await expect(page.locator('.md-dragging')).toHaveCount(0)
+})
+
+test('Undo in what was said goes away when its row is another one, and no step back changes one', async ({ doc }) => {
+  await doc.open('---\na: 2026-12-29T11:30\nb: 1\n---\nWords\n')
+  await menu(doc, 'a', 'Date')
+  const undo = toast(doc).getByRole('button', { name: 'Undo' })
+  await expect(undo).toBeVisible()
+  // Another row is no reason.
+  await doc.disk('---\na: 2026-12-29\nb: 2\n---\nWords\n')
+  await expect(undo).toBeVisible()
+  const now = '---\nc: 2026-12-29\nb: 2\n---\nWords\n'
+  await doc.disk(now)
+  await expect(undo).toHaveCount(0)
+  await doc.at('Words')
+  await doc.type('!')
+  await doc.press('Mod+z')
+  await text(doc, now)
+  await doc.press('Mod+z')
+  await expect(toast(doc)).toContainText('Not undone: the properties changed in the file meanwhile')
+  await text(doc, now)
+  await doc.press('Mod+z')
+  await text(doc, now)
+})
+
+test('a row that goes elsewhere takes the keys along', async ({ doc }) => {
+  await doc.open('---\na: 1\nb: 2\nc: 3\n---\nWords\n')
+  await nameOf(doc, 'b').click()
+  await doc.press('End')
+  await doc.type('ig')
+  await doc.disk('---\nb: 2\nc: 3\na: 1\n---\nWords\n')
+  await doc.type('ger')
+  await doc.press('Enter')
+  await text(doc, '---\nbigger: 2\nc: 3\na: 1\n---\nWords\n')
+})
+
+test('a value that is being typed keeps its field, whatever is drawn anew around it', async ({ doc }) => {
+  await doc.open('---\nkind:\nb: 1\n---\nWords\n')
+  await value(doc, 'kind').click()
+  await doc.type('1')
+  await doc.disk('---\nkind: 1\nb: 2\n---\nWords\n')
+  await doc.type('2')
+  await text(doc, '---\nkind: 12\nb: 2\n---\nWords\n')
+  await expect(value(doc, 'kind')).toBeFocused()
+  await value(doc, 'b').focus()
+  await expect(iconOf(doc, 'kind')).toHaveAccessibleName(/Number/)
+})
+
+test('a number that is none stays with its property when that gets another name', async ({ doc }) => {
+  await doc.open('---\na: true\nb: 1\n---\nWords\n')
+  await menu(doc, 'a', 'Number')
+  await doc.type('w1')
+  await nameOf(doc, 'a').click()
+  await doc.press('End')
+  await doc.type('x')
+  await doc.press('Enter')
+  await text(doc, '---\nax: true\nb: 1\n---\nWords\n')
+  await expect(value(doc, 'ax')).toHaveValue('w1')
+  // Escape is about the name first.
+  await nameOf(doc, 'ax').click()
+  await doc.press('End')
+  await doc.type('y')
+  await doc.press('Escape')
+  await expect(nameOf(doc, 'ax')).toHaveValue('ax')
+  await expect(value(doc, 'ax')).toHaveValue('w1')
+  await doc.press('Escape')
+  await lost(doc, 'w1')
+  await expect(value(doc, 'ax')).toBeChecked()
+  // The same where nothing was asked.
+  await value(doc, 'b').click()
+  await doc.press('End')
+  await doc.type('w')
+  await nameOf(doc, 'b').click()
+  await doc.press('Escape')
+  await lost(doc, '1w')
+  await expect(value(doc, 'b')).toHaveValue('1')
+})
+
+test('a row that was put behind typed dashes does not come back without them', async ({ doc, page }) => {
+  await doc.open(`\n${BODY}`)
+  await doc.at('\n')
+  await doc.type('---')
+  await doc.type('status')
+  await doc.press('Enter')
+  await text(doc, `---\nstatus:\n---\n${BODY}`)
+  await page.evaluate(() => /** @type {HTMLElement} */ (document.activeElement).blur())
+  await doc.press('Mod+z')
+  await doc.disk(BODY)
+  await doc.press('Mod+Shift+z')
+  await text(doc, BODY)
+})
+
+test('Escape takes back the step itself, so Undo goes on with the one before', async ({ doc }) => {
+  await doc.open('---\na: 2\nb: 1\n---\nWords\n')
+  await value(doc, 'b').click()
+  await doc.press('End')
+  await doc.type('1')
+  await value(doc, 'a').click()
+  await doc.press('End')
+  await doc.type('2')
+  await text(doc, '---\na: 22\nb: 11\n---\nWords\n')
+  await doc.press('Escape')
+  await text(doc, '---\na: 2\nb: 11\n---\nWords\n')
+  await doc.press('Mod+z')
+  await text(doc, '---\na: 2\nb: 1\n---\nWords\n')
+})
+
+test('an undone row and another mode say what was typed and is not in the file', async ({ doc, page }) => {
+  await doc.open(WAS)
+  await part(doc).getByRole('button', { name: 'Add property' }).click()
+  await doc.type('status')
+  await doc.press('Enter')
+  await nameOf(doc, 'status').click()
+  await doc.press('End')
+  await doc.type('es')
+  await doc.press('Mod+z')
+  await lost(doc, 'statuses')
+  await text(doc, WAS)
+  await part(doc).getByRole('button', { name: 'Add property' }).click()
+  await doc.type('external')
+  await doc.disk(WAS.replace('b:', 'external: keep\nb:'))
+  await expect(page.getByLabel('Name of the new property')).toHaveValue('external')
+  await doc.press('Mod+e')
+  await expect(toast(doc)).toContainText('There is already a “external” here, so what you typed is not in the file: “external”')
+})
+
+test('dashes that somebody else closed meanwhile are one block', async ({ doc, page }) => {
+  await doc.open(`\n${BODY}`)
+  await doc.at('\n')
+  await doc.type('---')
+  await doc.type('status')
+  await doc.disk(`---\n---\n${BODY}`)
+  await expect(page.getByLabel('Name of the new property')).toHaveValue('status')
+  await doc.press('Enter')
+  await text(doc, `---\nstatus:\n---\n${BODY}`)
+  // The end goes out of sight while a name is typed.
+  await part(doc).getByRole('button', { name: 'Add property' }).click()
+  await doc.type('effort')
+  const long = `---\n-id: keep\n${'# c\n'.repeat(3010)}---\nWords\n\n`
+  await doc.disk(long)
+  await doc.press('Enter')
+  await expect(toast(doc)).toContainText('The properties here cannot be read')
+  await expect(page.getByLabel('Name of the new property')).toHaveValue('effort')
+  await doc.press('Mod+e')
+  await lost(doc, 'effort')
+  await text(doc, long)
+  await doc.press('Mod+e')
+  await doc.at('Words\n\n', { after: true })
+  await doc.type('/prop')
+  await expect(page.getByRole('listbox', { name: 'Add' })).toHaveText('Nothing by that name')
+})
+
 test('another mode writes what is typed, as leaving the field does', async ({ doc, page }) => {
   await doc.open(WAS)
   const more = part(doc).getByRole('button', { name: 'Add property' })
@@ -816,9 +1013,9 @@ test('what would make another property say something else is not done', async ({
   const from = '---\nfirst: &shared stable\nsecond: *shared\nthird: 1\n---\nWords\n'
   await doc.open(from)
   await menu(doc, 'first', 'Move down')
-  await expect(toast(doc)).toContainText('Not done: “second” would not mean the same any more')
+  await expect(toast(doc)).toContainText('“second” would not mean the same any more, so nothing was done')
   await menu(doc, 'first', 'Delete')
-  await expect(toast(doc)).toContainText('Not done')
+  await expect(toast(doc)).toContainText('so nothing was done')
   await text(doc, from)
   await menu(doc, 'third', 'Move up')
   await text(doc, '---\nfirst: &shared stable\nthird: 1\nsecond: *shared\n---\nWords\n')
@@ -850,19 +1047,14 @@ test('there is never a second block above the one that is there', async ({ doc, 
   expect(await rows(doc)).toEqual(['b'])
   const add = page.getByRole('listbox', { name: 'Add' })
   const long = Array.from({ length: 3100 }, (_, n) => `k${n}: 1`).join('\n')
-  for (const top of ['---\n\nb: [2\n---\n', `---\n${long}\n---\n`]) {
+  // Of the last one nobody can say whether it is a rule.
+  for (const top of ['---\n\nb: [2\n---\n', `---\n${long}\n---\n`, '---\n\nSome words\n\n---\n\n']) {
     await doc.open(`${top}Words\n\n`)
     await doc.at('Words\n\n', { after: true })
     await doc.type('/prop')
     await expect(add).toHaveText('Nothing by that name')
     await doc.press('Escape')
   }
-  // A rule at the top, and words: here they can be.
-  await doc.open('---\n\nSome words\n\n---\n\nWords\n\n')
-  await expect(part(doc)).toHaveCount(0)
-  await doc.at('\nWords\n\n', { after: true })
-  await doc.type('/prop')
-  await expect(add.getByRole('option')).toHaveText(['---Propertiesat the top'])
 })
 
 test('several lines that are pasted become one, and no word of them is lost', async ({ doc }) => {

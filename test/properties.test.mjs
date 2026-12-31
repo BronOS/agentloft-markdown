@@ -2,7 +2,7 @@
 
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { after, idOf, whatBreaks } from '../view/properties/check.js'
+import { after, idOf, isStep, whatBreaks } from '../view/properties/check.js'
 import {
   add, addItems, as, dropItem, isDate, isTime, keyOf, move, read, remove, rename, setList, setValue, typed, yaml,
 } from '../view/properties/yaml.js'
@@ -195,8 +195,8 @@ test('the last value goes with the comma behind it', () => {
   assert.equal(apply(text, dropItem(text, read(text).rows[0], 1)), of('a: [x, ]'))
 })
 
-test('clearing a value leaves the spaces around it, but for the one that every row has', () => {
-  for (const [line, now] of [['a: x', 'a:'], ['a: \t x\t  ', 'a: \t \t  '], ['a: x  ', 'a:  ']]) {
+test('clearing a value leaves the spaces around it', () => {
+  for (const [line, now] of [['a: x', 'a: '], ['a: \t x\t  ', 'a: \t \t  '], ['a: x  ', 'a:   ']]) {
     const text = of(line)
     assert.equal(apply(text, setValue(text, read(text).rows[0], '')), of(now))
     assert.equal(row(now).type, 'empty')
@@ -214,6 +214,25 @@ test('empty lines that a text keeps are a part of its row', () => {
   assert.equal(apply(plain, move(plain, read(plain), 0, 2)), of('', 'b: 1', 'first: |', '  first'))
 })
 
+test('only the head of a text says that it keeps the empty lines', () => {
+  const text = of('a: |', '  clip this - |+', '', '# c', '', 'b: 1')
+  assert.equal(whatBreaks(text, after(text, remove(text, read(text), 1, false)), new Set(['\n# c'])), null)
+})
+
+test('a step is taken back only where it was made', () => {
+  const act = [{ was: ['a: 22'], now: ['a: 2'] }]
+  assert.equal(isStep(of('a: 22', 'b: 1'), of('a: 2', 'b: 1'), act), true)
+  assert.equal(isStep(of('c: 22', 'b: 1'), of('c: 2', 'b: 1'), act), false)
+  assert.equal(isStep(of('a: 225', 'b: 1'), of('a: 25', 'b: 1'), act), false)
+  assert.equal(isStep(of('a: 22', 'b: 1'), of('a: 2', 'b: 4'), act), false)
+  assert.equal(isStep(of('b: 1'), of('b: 1'), act), false)
+  assert.equal(isStep(of('b: [', 'a: 22'), of('b: [', 'a: 2'), act), false)
+  // All of them came with the first, and others put one more there.
+  assert.equal(isStep(of('a:', 'b: 1'), '', [{ was: ['a:'], now: [] }]), false)
+  assert.equal(isStep(of('a:'), '', [{ was: ['a:'], now: [] }]), true)
+  assert.equal(isStep(of('b: 1'), of('a:'), [{ was: [], now: ['a:'] }]), false)
+})
+
 test('what would change another property is found before it is written', () => {
   const breaks = (/** @type {string} */ text, /** @type {any[]} */ changes, /** @type {string[]} */ ...mine) =>
     whatBreaks(text, after(text, changes), new Set(mine))
@@ -226,6 +245,14 @@ test('what would change another property is found before it is written', () => {
   // The same name twice: each stands for the one before it.
   const twice = of('a: &k 1', 'b: *k', 'c: &k 2')
   assert.equal(breaks(twice, move(twice, read(twice), 2, 1)), 'b')
+  // One that has no name to stand for yet, or gets another one.
+  const none = of('a: &shared stable', 'b: *shared')
+  assert.equal(breaks(none, move(none, read(none), 1, 0), 'b'), 'b')
+  // Each of several is one of its own.
+  const both = of('base: &x first', 'moving: &x second', 'both: [*x, &x third, *x]', 'end: 1')
+  assert.equal(breaks(both, move(both, read(both), 1, 3), 'moving'), 'both')
+  assert.equal(breaks(both, move(both, read(both), 3, 0), 'end'), null)
+  assert.equal(breaks(both, rename(both, read(both).rows[1], 'k'), 'moving', 'k'), null)
   // Stars and signs in words are none.
   const words = of('a: |', '  *much* & more', 'b: 1', 'c: "&k"', 'd: x *k')
   assert.equal(breaks(words, move(words, read(words), 0, 3)), null)

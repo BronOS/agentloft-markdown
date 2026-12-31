@@ -4,6 +4,8 @@
 import * as sdk from '/sdk/1/editor.js'
 import { mac } from '../follow.js'
 import { choose } from './choose.js'
+import { forget } from './new.js'
+import { lose } from './say.js'
 import { bare } from './yaml.js'
 
 const { isolateHistory, redo, undo } = sdk.commands
@@ -50,10 +52,10 @@ function press(part, e) {
   const on = /** @type {HTMLElement} */ (e.target)
   const mod = mac ? e.metaKey : e.ctrlKey
   if (mod && e.key === 'Enter') {
-    if (part.new !== null && part.new.value !== '' && !part.add(part.new.value, false)) return true
+    if (part.new !== null && part.new.value !== '' && !part.addNew(part.new.value, false)) return true
     part.stopNew()
     const view = part.rowOf(on)
-    return (view === undefined || on !== view.input || part.rename(view, true)) && part.toText(true)
+    return (view === undefined || on !== view.input || part.rename(view.seen, true)) && part.toText(true)
   }
   if (mod) return ofDocument(part, e)
   if (e.key === 'F3') {
@@ -104,7 +106,7 @@ function inNew(part, row, e) {
   }
   if (e.key !== 'Enter' && (e.key !== 'Tab' || e.shiftKey)) return false
   const name = row.taken()
-  if (name !== '') part.add(name)
+  if (name !== '') part.addNew(name)
   else {
     part.stopNew()
     part.toText(e.key === 'Enter')
@@ -120,8 +122,8 @@ function inRow(part, view, on, e) {
   const seat = piece === 'icon' || piece === 'name' ? piece : 'value'
   if (e.altKey) {
     if (key !== 'ArrowUp' && key !== 'ArrowDown') return false
-    if (seat === 'name' && !part.rename(view, true)) return true
-    part.moveTo(view, key === 'ArrowUp' ? n - 1 : n + 2, seat)
+    if (seat === 'name' && !part.rename(view.seen, true)) return true
+    part.moveTo(view.seen, key === 'ArrowUp' ? n - 1 : n + 2, seat)
     return true
   }
   if ((e.shiftKey && key === 'F10') || key === 'ContextMenu') {
@@ -138,7 +140,7 @@ function inRow(part, view, on, e) {
   const { first, last } = edges(on)
   if (key === 'Backspace' && view.kind === 'list' && seat === 'value' && first) {
     const { length } = view.row.items
-    if (length > 0) part.dropFrom(view, length - 1)
+    if (length > 0) part.dropFrom(view.seen, length - 1)
     return length > 0
   }
   // In a text of several lines the arrows are its own, but at its ends.
@@ -174,7 +176,7 @@ function onCross(part, view, on, key) {
   const n = all.indexOf(on)
   if (key === 'ArrowLeft') all[Math.max(0, n - 1)]?.focus()
   else if (key === 'ArrowRight') (all[n + 1] ?? view.at('value'))?.focus()
-  else if (key === 'Backspace' || key === 'Delete') part.dropFrom(view, n)
+  else if (key === 'Backspace' || key === 'Delete') part.dropFrom(view.seen, n)
   else return false
   return true
 }
@@ -184,11 +186,11 @@ function enter(part, view, on, n) {
   // It opens.
   if (on instanceof HTMLAnchorElement) return false
   if (on === view.input) {
-    if (part.rename(view, true)) part.go(view)
+    if (part.rename(view.seen, true)) part.go(view)
     return true
   }
   if (view.kind === 'list' && on instanceof HTMLInputElement && bare(on.value) !== '') {
-    part.addTo(view, on.value)
+    part.addTo(view.seen, on.value, true)
     return true
   }
   if (view.bad !== null) {
@@ -213,15 +215,22 @@ export function escape(part) {
     if (!part.toText()) /** @type {HTMLElement} */ (document.activeElement).blur()
     return true
   }
-  if (part.new !== null) return leaveNew(part)
   const on = document.activeElement
+  // One that was just left is still to be written.
+  if (part.new?.dom.contains(on)) return leaveNew(part)
   const view = part.rowOf(on)
   if (view === undefined || on === null) return out()
+  if (on === view.input && view.input.value !== view.row.name) {
+    view.putBack()
+    return true
+  }
+  // Only what is in the field with the keys is taken back without a word.
+  if (view.bad !== null && view.field?.el !== on) lose([view.bad], 'It was no number')
   if (view.asked) {
     part.keep(view)
     return true
   }
-  if (on === view.input && (view.input.value !== view.row.name || view.said !== null)) {
+  if (on === view.input && view.said !== null) {
     view.putBack()
     return true
   }
@@ -246,6 +255,8 @@ export function escape(part) {
 function leaveNew(part) {
   const { view } = part
   const way = part.way()
+  // It is dropped on purpose.
+  forget(view)
   part.stopNew()
   if (way === 'add' && part.rows.length > 0) part.more?.focus()
   // The menu of `/` was opened on a line, and the dashes were typed on one: there the caret is still.

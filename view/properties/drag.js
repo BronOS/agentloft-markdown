@@ -17,7 +17,7 @@ const [EDGE, FAST] = [40, 14]
  * @param {Part} part @param {RowView} view @param {PointerEvent} press @param {() => void} begun it is no click any more
  */
 export function drag(part, view, press, begun) {
-  const { dom: row, icon } = view
+  const { dom: row, icon, seen: begunWith } = view
   const { scrollDOM } = part.view
   const box = part.list
   const ends = new AbortController()
@@ -61,7 +61,7 @@ export function drag(part, view, press, begun) {
     row.classList.remove('md-up')
     const was = row.getBoundingClientRect().top
     row.style.translate = ''
-    if (go && to !== from && to !== from + 1) part.moveTo(view, to, null)
+    if (go && to !== from && to !== from + 1) part.moveTo(begunWith, to, null)
     if (matchMedia('(prefers-reduced-motion: reduce)').matches || !row.isConnected) return
     row.animate([{ translate: `0 ${was - row.getBoundingClientRect().top}px` }, { translate: '0 0' }],
         { duration: 140, easing: 'ease-out' })

@@ -33,8 +33,9 @@ in `docs/plans/completed/`. It needs agentloft 0.12.0.
   row, as plain functions: changes out, no page. What it is not sure of is `raw` (shown as it is written, never rewritten) or `broken` (the
   notice and the text). `state.js` is what the editor knows of them, `part.js` what one sees, with `row.js` (a row), `fields.js` (a field of
   each type), `choose.js` (the icon's menu), `drag.js`, `new.js` (a row that has no name yet), `broken.js` and `keys.js`. `drawn.js` hangs
-  it into the editor and keeps typing beside it from breaking it, `check.js` says whether an act leaves the other properties alone, `draft.js` is the `---` that somebody just typed, `say.js` has what is
-  told, and `fold.js` whether they open folded.
+  it into the editor and keeps typing beside it from breaking it, `check.js` says whether an act leaves the other properties alone,
+  `steps.js` whether Undo does, `draft.js` is the `---` that somebody just typed, `say.js` has what is told, and `fold.js` whether they
+  open folded.
 - `view/links.js`: what an address means, `follow.js`: a click or a key opens it, `there.js`: which files on the screen are there,
   `pictures.js`: pictures, loaded and given back.
 - `view/notes.js`: where the person's notes for an agent are (the SDK's editor has them, and marks them in the text). The cells of a table
@@ -55,7 +56,8 @@ in `docs/plans/completed/`. It needs agentloft 0.12.0.
 - `test/*.test.mjs`: plain functions, in Node (`testkit/node.mjs` lets a module of `view/` that imports the SDK's editor run there, and
   `stateOf` gives a parsed document). `test/page/`: the page by itself. `test/bytes/`: the "no byte changes" run.
 - `testkit/page/`: the bare page. `test.mjs` gives a test `doc` (open a text, type, press, switch the mode, ask what was handed over),
-  `view.js` stands in for the window's side of `view.file`. The editor, the stylesheet and the frame's CSP are agentloft's.
+  `view.js` stands in for the window's side of `view.file`, `hands.js` is who presses and types by a dice
+  (`random.mjs`). The editor, the stylesheet and the frame's CSP are agentloft's.
 - `e2e/`: a real window on a test daemon with throwaway data. `markdown.ts` starts it: `Loft.start()`, then `project(page, files)`.
   `e2e/pictures/` draws `card.png` (from `card.svg`) and takes `screenshot.png`.
 
@@ -84,10 +86,13 @@ daemon built.
   random acts on random rows, and each line that the act is not about has to be the same, line end included. A text that YAML would read as
   another type is written in quotes. The fields' text is never the truth: each is drawn anew from the document after every change, but for
   the one that is typed in, and what does not fit there (a number that is none) stays out of the file and is told of.
-- **Other programs write to the file at any moment, also between a press and its click.** Every write to a row goes through `Part.edit`: it
-  finds the row in the text of now and does nothing when it is gone, and `check.js` refuses what would make another property say something
-  else. A row is the same one by its name; one that another program renamed is a new row, which gets nothing of what was typed. What began
-  earlier (a menu, a press) holds what it saw (`Part.seen`) and asks before it acts. What was typed and has no row any more is said.
+- **Other programs write to the file at any moment, also between a press and its click.** So an act begins with what the person saw
+  (`RowView.seen`, or `Part.begunOf` for a press, a key or a word that began earlier), and `Part.edit`, the one way to a row, takes nothing
+  else and writes only when the row is that one still. `check.js` refuses what would make another property say something else.
+- **What was typed is in the file, in a field, or said** (`lose` in `say.js`): no other way to drop it.
+- Undo and Redo go by places in the text, wherever those are by now. `steps.js` remembers the rows of each step, and `modes.js` passes over
+  one that would change anything else.
+- `test/page/random.mjs` does all of that at once, by a dice: run a long one (`RANDOM_RUNS=1000`) after a change of these.
 - There is one block. What may be one and is not drawn (`hidesProperties` in `view/live/lines.js`) gets no other above it.
 - The block of the properties is one element for as long as they are there: were it drawn anew, the field would lose the keys. A selection
   in a field is the document's too, so that undo, find and a note know the place.

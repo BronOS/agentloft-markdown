@@ -32,8 +32,8 @@ export class RowView {
     this.part = part
     /** What the file has; its place is always the one of now. */
     this.row = row
-    /** All that the file has of it: who asks before an act, whether it is still the one that somebody saw, compares this. */
-    this.text = ''
+    /** What one sees of it now. An act begins with this, and `Part.edit` asks for it. @type {import('./part.js').Seen} */
+    this.seen = { view: this, text: '' }
     this.fixed = part.fixed
     /** Its type as it is shown, which is what somebody chose while the value does not fit it. */
     this.type = ''
@@ -46,6 +46,8 @@ export class RowView {
     this.known = ''
     /** What is shown is not what the file has: somebody types here. */
     this.late = false
+    /** How it was when that was said. */
+    this.typed = ''
     /** @type {Kind | null} */
     this.kind = null
     /** @type {import('./fields.js').Field | null} */
@@ -89,7 +91,9 @@ export class RowView {
     const was = this.row
     this.row = row
     if (sign === this.known && !this.late) return
-    if (own) {
+    // Nor when all the others are drawn anew, while the keys are here still.
+    if (own || (this.late && sign === this.typed && this.part.turn.view === this)) {
+      this.typed = sign
       // Under the hands nothing is drawn anew: a `3` that begins a text is no number yet.
       this.late = true
       if (this.asked && !asked) this.say(null)
@@ -164,8 +168,7 @@ export class RowView {
     const { bad, row } = this
     if (bad === null) return
     this.say(sayLine(`“${bad}” is not a number. The file still has ${row.value || 'nothing here'}.`, 'Make it text', () => {
-      this.bad = null
-      this.part.makeText(this, bad)
+      this.part.makeText(this.part.begunOf(this), bad)
     }))
   }
 
@@ -178,11 +181,14 @@ export class RowView {
     }))
   }
 
-  /** What is typed here and not in the file: a name, a value for a list, a number that is none. '' when there is nothing. */
-  draft() {
-    if (this.input !== null && this.input.value !== this.row.name) return bare(this.input.value)
-    return this.bad ?? this.listed()
+  /** What is typed here and not in the file: a name, a value for a list, a number that is none. */
+  drafts() {
+    const name = this.input !== null && this.input.value !== this.row.name ? bare(this.input.value) : ''
+    return [name, this.bad ?? '', this.listed()].filter(Boolean)
   }
+
+  /** Whether the file has it here. @param {string} words */
+  has = (words) => [this.row.name, this.row.value, ...this.row.items.map((i) => i.value)].includes(words)
 
   /** What is typed for a list, and not among its values yet. */
   listed() {
@@ -198,10 +204,10 @@ export class RowView {
     if (!this.asked && this.bad === null) this.say(null)
   }
 
-  /** What is typed goes to the file, and more of it is the same step back. @param {string} yaml */
-  write = (yaml) => this.part.write(this, yaml)
+  /** What is typed goes to the file, and more of it is the same step back. @param {string} yaml @param {string} typed */
+  write = (yaml, typed) => this.part.write(this.part.begunOf(this), yaml, typed)
   /** One act. @param {string} yaml */
-  set = (yaml) => this.part.set(this, yaml)
+  set = (yaml) => this.part.set(this.part.begunOf(this), yaml)
 
   /** What gets the keys. @param {Piece} piece @returns {HTMLElement | null} */
   at(piece) {

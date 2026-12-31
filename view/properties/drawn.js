@@ -2,13 +2,15 @@
 // `part.js`, after each change of the document.
 
 import * as sdk from '/sdk/1/editor.js'
-import { closingIn, endIn, hidesProperties } from '../live/lines.js'
+import { closingIn, endIn } from '../live/lines.js'
 import { placed } from '../live/placed.js'
 import { canType } from '../tables/found.js'
 import { draft, setDraft } from './draft.js'
 import { escape } from './keys.js'
 import { focusNew, Part, partOf } from './part.js'
+import { recheck } from './say.js'
 import { own, props, propsOf } from './state.js'
+import { canUndo, recorded } from './steps.js'
 import { read } from './yaml.js'
 
 const { EditorState, Prec, Transaction } = sdk.state
@@ -106,13 +108,17 @@ function areRows(doc) {
 const joined = EditorState.transactionExtender.of((tr) => {
   if (!tr.docChanged || tr.annotation(Transaction.addToHistory) !== false || tr.startState.field(draft, false) !== 'dash') return null
   const { newDoc } = tr
-  if (endIn(newDoc) > 0 && areRows(newDoc)) return { effects: setDraft.of('add') }
-  // It cannot be read. The name that is typed goes, and the page says so.
-  return hides(newDoc) && !hides(tr.startState.doc) ? { effects: setDraft.of(null) } : null
+  const inner = belowDashes(newDoc)
+  if (inner === null || inner === belowDashes(tr.startState.doc)) return null
+  // It is no place to put a name when it cannot be read. The one that is typed goes, and the page says so.
+  return { effects: setDraft.of(endIn(newDoc) > 0 && (inner === '' || areRows(newDoc)) ? 'add' : null) }
 })
-/** @param {State['doc']} doc */
-const hides = (doc) =>
-  hidesProperties(doc) || (endIn(doc) > 0 && !areRows(doc) && /\n[^\s#:-][^\n:]*:/.test(doc.sliceString(0, endIn(doc))))
+
+/** What stands between the first dashes and the next ones, null without those. @param {State['doc']} doc */
+function belowDashes(doc) {
+  const end = closingIn(doc)
+  return end === 0 ? null : doc.sliceString(doc.line(2).from, doc.lineAt(end).from)
+}
 
 /**
  * Whether what is there after a replacement has the same rows, each still one that is read.
@@ -195,6 +201,7 @@ export const drawnProperties = [
   }),
   dashes,
   joined,
+  recorded(false),
   whole,
   keeper,
   EditorView.updateListener.of((u) => {
@@ -202,6 +209,7 @@ export const drawnProperties = [
     const had = view.plugin(keeper)?.had ?? false
     const part = partOf(view)
     part?.after(u, had)
+    if (u.transactions.some((tr) => tr.docChanged && tr.annotation(Transaction.addToHistory) === false)) recheck(canUndo)
     if (part?.new && u.startState.field(draft, false) !== 'dash' && u.state.field(draft) === 'dash') focusNew(view)
     // The last one went, with all that had the keys.
     else if (had && part === undefined && document.activeElement === document.body) view.focus()

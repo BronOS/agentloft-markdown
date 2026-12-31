@@ -18,7 +18,7 @@ import { button, make } from './fields.js'
 import { lastTool, onKey } from './keys.js'
 import { forget, moreButton, New, typedName } from './new.js'
 import { RowView } from './row.js'
-import { hush, tell, toast } from './say.js'
+import { hush, lose, stay, tell, toast } from './say.js'
 import { around, own, props, setProps, typeOf } from './state.js'
 import {
   add, addItems, as, bare, dropItem, isTime, LONGEST, move, only, remove, rename, setList, setValue, textOf, yaml,
@@ -36,7 +36,10 @@ const { Transaction } = sdk.state
 /** @typedef {import('./yaml.js').Change} Change */
 /** @typedef {import('/sdk/1/editor.js').view.ViewUpdate} ViewUpdate */
 /** @typedef {import('/sdk/1/editor.js').state.TransactionSpec} Spec */
-/** A row as somebody saw it when they began something: `text` is all that the file had of it. */
+/**
+ * A row as somebody sees it: `text` is all that the file has of it. It is the same one while only this page writes to the row, and another
+ * one from the moment on that anybody else did. So whoever begins an act keeps the one of then, and `edit` takes no other.
+ */
 /** @typedef {{ view: RowView, text: string }} Seen */
 /**
  * From when a field got the keys until it loses them: what is typed meanwhile is one step back.
@@ -50,6 +53,9 @@ const { Transaction } = sdk.state
  */
 /** @type {Turn} */
 const NO_TURN = { view: null, quote: '', was: undefined, loose: false, typed: false, before: '' }
+
+/** What takes letters, with a caret in it. @param {unknown} el */
+const isText = (el) => el instanceof HTMLTextAreaElement || (el instanceof HTMLInputElement && el.selectionStart !== null)
 
 /** A field as high as four lines and a bit is a long one, in pixels. */
 const LONG = 96
@@ -72,18 +78,10 @@ export const partOf = (view) => parts.get(view)
 /** Another program wrote to the file. @param {ViewUpdate} u */
 const isOuter = (u) => u.transactions.some((tr) => tr.docChanged && tr.annotation(Transaction.addToHistory) === false)
 
-/** What was typed and has no place in the file any more is said, and not lost in silence. @param {readonly string[]} all */
-function sayLost(all) {
-  const words = [...new Set(all)].filter(Boolean).map((s) => `“${s.length > 60 ? `${s.slice(0, 60)}…` : s}”`).join(', ')
-  // The page may be in the middle of being drawn.
-  if (words !== '') queueMicrotask(() => toast(`The file changed meanwhile, so what you typed is not in it: ${words}`))
-}
-
-/** Whether a name is too long to be one, and it is said. @param {string} name */
-function isLong(name) {
-  if (name.length > LONGEST) toast(`A name has ${LONGEST} letters at most, and this one ${name.length}`)
-  return name.length > LONGEST
-}
+/** @param {string} name */
+const taken = (name) => `There is already a “${name}” here`
+/** Why a name is none, '' when it can be one. @param {string} name */
+const tooLong = (name) => (name.length > LONGEST ? `A name has ${LONGEST} letters at most, and this one ${name.length}` : '')
 
 /** @param {State} state @returns {Pick<Props, 'end' | 'shut' | 'ask' | 'edit' | 'hints' | 'read' | 'text'>} */
 const now = (state) => state.field(props)
@@ -101,6 +99,10 @@ export class Part {
     /** @type {Broken | null} */
     this.broken = null
     this.turn = NO_TURN
+    /** What the hands are on, as it was when the press or the key came down, or when a word was begun. @type {Seen | null} */
+    this.begun = null
+    /** This page wrote what it draws now. */
+    this.mine = false
     /** What this draws was written by another program. */
     this.outer = false
     /** The row whose field writes to the file right now. @type {RowView | null} */
@@ -133,7 +135,7 @@ export class Part {
     this.sizes.disconnect()
     if (parts.get(this.view) === this) parts.delete(this.view)
     // All of them went: a row that is only shown another way has nothing left to say (`finish`).
-    sayLost(this.rows.map((r) => r.draft()))
+    lose(this.rows.flatMap((r) => r.drafts()))
     closeStale(this)
     if (this.new === null) return
     this.new.destroy()
@@ -141,8 +143,7 @@ export class Part {
     setTimeout(() => {
       // Another part goes on with it.
       if (partOf(this.view)?.new) return
-      sayLost([typedName(this.view)])
-      forget(this.view)
+      this.dropName()
       this.stopNew()
     })
   }
@@ -153,6 +154,21 @@ export class Part {
     if (fixed) return
     addEventListener('pointerdown', () => { down = true }, { signal, capture: true })
     for (const end of ['pointerup', 'pointercancel']) addEventListener(end, () => { down = false }, { signal, capture: true })
+    let [pressed, choosing] = [false, false]
+    const begin = (/** @type {Event} */ e) => { this.begun = this.rowOf(/** @type {Element} */ (e.target))?.seen ?? null }
+    const act = (/** @type {string} */ way, /** @type {(e: any) => boolean} */ is) =>
+      dom.addEventListener(way, (e) => is(e) && begin(e), { signal, capture: true })
+    act('pointerdown', () => (pressed = true))
+    act('keydown', (e) => !e.isComposing && e.keyCode !== 229 && (pressed = true))
+    // Safari says it again for a day whose value is another one, with the calendar open.
+    act('focusin', (e) => !down && this.rowOf(e.target) !== this.begun?.view)
+    act('compositionstart', () => (choosing = true))
+    // A letter is typed into what the field shows, and that is what the file has. A calendar that is open shows what it had.
+    act('input', (e) => !choosing && !e.isComposing && isText(e.target))
+    // A click that nothing came before is made by a screen reader, or by a voice.
+    act('click', () => !pressed)
+    dom.addEventListener('click', () => { pressed = false }, { signal })
+    dom.addEventListener('compositionend', () => { choosing = false }, { signal })
     dom.addEventListener('focusin', (e) => this.came(/** @type {HTMLElement} */ (e.target)), { signal })
     dom.addEventListener('focusout', (e) => this.left(/** @type {HTMLElement} */ (e.target), e.relatedTarget), { signal })
     dom.addEventListener('keydown', (e) => onKey(this, e), { signal })
@@ -252,7 +268,7 @@ export class Part {
     // Where the rows cannot be read there is no place for another one.
     if (broken && this.new !== null) later(() => {
       if (this.broken === null || this.new === null) return
-      sayLost([typedName(view)])
+      this.dropName('These properties cannot be read')
       this.stopNew()
     })
     if (way === null) this.endNew()
@@ -275,13 +291,12 @@ export class Part {
 
   /** Each row keeps its elements, with the keys in them, wherever it goes. @param {import('./yaml.js').Row[]} rows */
   drawRows(rows) {
-    const { is, outer, typing, turn } = this
+    const { is, mine, outer, typing, turn } = this
     const old = this.rows
+    const typed = old.map((view) => ({ view, all: view.drafts(), day: view.field?.wrong?.() ?? false }))
     /** @type {Set<RowView>} */
     const taken = new Set()
     const names = new Map(old.filter((r) => r.row.name !== '').map((r) => [r.row.name, r]))
-    /** @type {string[]} */
-    const lost = []
     const same = rows.map((row) => {
       const nameless = (/** @type {RowView} */ r) => r.row.name === '' && !taken.has(r) && r.row.value === row.value
       const view = names.get(row.name) ?? (row.name === '' ? old.find(nameless) : undefined)
@@ -301,22 +316,31 @@ export class Part {
       }
       const asked = is.ask !== null && row.name !== '' && is.ask.name === row.name
       const type = asked ? /** @type {string} */ (is.ask?.type) : typeOf(is, row)
-      const { bad, text } = view
-      view.text = is.text.slice(row.from, row.to)
+      const text = is.text.slice(row.from, row.to)
+      const other = view.seen.text !== text && !mine
+      if (other) view.seen = { view, text }
+      else view.seen.text = text
       view.show(row, type, asked, is.edit === row.name && row.name !== '', view === typing)
-      if (outer && bad !== null && view.bad === null) lost.push(bad)
       // What Escape would put back is not what this one has replaced.
-      if (outer && turn.view === view && text !== view.text) this.begin(view)
+      if (other && turn.view === view) this.begin(view)
       return view
     })
-    for (const view of old) {
-      if (taken.has(view)) continue
-      if (outer) lost.push(view.draft())
-      view.dom.remove()
+    for (const view of old) if (!taken.has(view)) view.dom.remove()
+    for (const { view, all, day } of typed) {
+      const here = taken.has(view)
+      const still = here ? view.drafts() : []
+      lose(all.filter((s) => !still.includes(s) && !(here && view.has(s))))
+      if (!day || view === typing || (here && view.field?.wrong?.())) continue
+      stay('The file changed meanwhile, so the date that you began is not in it')
     }
-    sayLost(lost)
     let next = this.list.firstChild
     for (const { dom } of this.rows) {
+      // One that is moved loses the keys, with a word half typed: the others go around it.
+      while (next !== null && next !== dom && dom.contains(document.activeElement)) {
+        const { nextSibling } = next
+        this.list.append(next)
+        next = nextSibling
+      }
       if (dom === next) next = next.nextSibling
       else this.list.insertBefore(dom, next)
     }
@@ -325,8 +349,7 @@ export class Part {
   endNew() {
     // Of a part that was drawn anew the one before it says so (`destroy`).
     if (this.new === null) return
-    if (this.outer) sayLost([typedName(this.view)])
-    forget(this.view)
+    this.dropName()
     this.new.destroy()
     this.new.dom.remove()
     this.new = null
@@ -384,6 +407,7 @@ export class Part {
     const { state, startState: was } = u
     const other = state.field(props) !== was.field(props, false) || state.field(draft) !== was.field(draft, false)
     const outer = this.outer = isOuter(u)
+    this.mine = u.transactions.every((tr) => !tr.docChanged || tr.annotation(own))
     if (u.docChanged) {
       // What another program writes is no step of the person's, so Undo still means what is said there.
       if (!outer) hush()
@@ -394,8 +418,8 @@ export class Part {
     const finds = getSearchQuery(state) !== getSearchQuery(was) || searchPanelOpen(state) || searchPanelOpen(was)
     if (other) this.draw()
     else if (finds || marked(was, state)) this.mark()
-    this.outer = false
-    if (outer) closeStale(this)
+    this.outer = this.mine = false
+    closeStale(this)
     if (u.transactions.some((tr) => tr.annotation(own))) return
     const back = u.transactions.some((tr) => tr.isUserEvent('undo') || tr.isUserEvent('redo'))
     if (back && this.turn.view !== null && this.rows.includes(this.turn.view)) this.begin(this.turn.view)
@@ -442,25 +466,29 @@ export class Part {
     const { state } = this.view
     const { colon, to } = view.row
     const changes = only(this.is.text, { from: colon, to }, this.turn.before)
-    const then = state.update({ changes }).newDoc
+    // Not through what keeps the text's own typing out of here (`whole`, `drawn.js`): it would leave nothing of it.
+    const then = state.update({ changes, filter: false }).newDoc
     /** @type {import('/sdk/1/editor.js').state.Transaction | null} */
     let back = null
     undo({ state, dispatch: (tr) => { back = tr } })
     const step = /** @type {import('/sdk/1/editor.js').state.Transaction | null} */ (back)
     if (step !== null && step.newDoc.eq(then)) this.view.dispatch(step)
-    else this.edit(view, () => changes)
+    else {
+      const why = this.edit(view.seen, () => changes)
+      if (why !== '') toast(`${why}, so nothing was done`)
+    }
     if (this.rows.includes(view)) this.begin(view)
   }
 
   /** What is typed and not in the file yet is decided at once, as when the keys leave: written when it can be, else dropped. */
   finish() {
-    if (this.new !== null && (this.new.value === '' || !this.add(this.new.value, false))) this.stopNew()
+    this.leaveNew()
     for (const view of this.rows.slice()) {
-      if (view.input !== null && view.input.value !== view.row.name) this.rename(view, false)
+      if (view.input !== null && view.input.value !== view.row.name) this.rename(view.seen, false)
       const listed = view.listed()
-      if (listed !== '') this.addTo(view, listed)
+      if (listed !== '') this.addTo(view.seen, listed, false)
       if (view.bad !== null) {
-        toast(`“${view.bad}” is not a number. The file still has ${view.row.value || 'nothing here'}`)
+        stay(`“${view.bad}” is not a number. The file still has ${view.row.value || 'nothing here'}`)
         view.bad = null
       }
       this.checkDate(view)
@@ -471,7 +499,7 @@ export class Part {
   checkDate(view) {
     if (!view.field?.wrong?.()) return
     view.field.put(view.row)
-    toast(`That is no date. The file still has ${view.row.value || 'nothing here'}`)
+    stay(`That is no date. The file still has ${view.row.value || 'nothing here'}`)
   }
 
   /** @param {HTMLElement} on @param {EventTarget | null} to */
@@ -484,16 +512,17 @@ export class Part {
       const mine = this.new
       return later(() => {
         if (this.new !== mine || partOf(this.view) !== this || mine.dom.contains(document.activeElement)) return
-        if (mine.value === '' || !this.add(mine.value, false)) this.stopNew()
+        this.leaveNew()
       })
     }
     const view = this.rowOf(on)
     if (view === undefined) return
-    if (on === view.input) this.rename(view, false)
+    if (on === view.input) this.rename(view.seen, false)
     if (on !== view.input && on instanceof HTMLInputElement && view.kind === 'list' && bare(on.value) !== '') {
       const { value } = on
+      const { seen } = view
       on.value = ''
-      later(() => (this.rows.includes(view) && partOf(this.view) === this ? this.addTo(view, value) : sayLost([value])))
+      later(() => this.addTo(seen, value, false))
     }
     if (to instanceof Node && view.dom.contains(to)) return
     later(() => {
@@ -541,6 +570,8 @@ export class Part {
 
   /** @param {string} name */
   goToName(name) {
+    // It is there.
+    forget(this.view)
     this.stopNew()
     this.go(this.rows.find((r) => r.row.name === name))
   }
@@ -621,45 +652,47 @@ export class Part {
     return partOf(this.view) === this && now(this.view.state).text === this.is.text
   }
 
-  /** @param {RowView} view @returns {Seen} */
-  seen = (view) => ({ view, text: view.text })
+  /** What an act of the hands on this row began with. One that began nowhere here is no act. @param {RowView} view @returns {Seen} */
+  begunOf = (view) => (this.begun?.view === view ? this.begun : { view, text: '' })
 
   /** Whether a row is on the page still, and says what it said. @param {Seen} seen */
-  holds = ({ view, text }) => partOf(this.view) === this && this.rows.includes(view) && view.text === text
-
-  /** Nothing was done, since what was meant is not there any more. @param {RowView} view */
-  stale(view) {
-    if (this.rows.includes(view)) view.field?.put(view.row)
-    toast(`“${view.label()}” changed in the file meanwhile, so nothing was done`)
-  }
+  holds = (seen) => partOf(this.view) === this && this.rows.includes(seen.view) && seen.view.seen === seen
 
   /**
-   * The one way to a row in the file. The row is found again in the text of now: `drawRows` knows after each change which one it is. One
-   * that is gone gets nothing, and nor does one whose change would make another property say something else. False when nothing was
-   * written though something was to be.
-   * @param {RowView} view @param {(text: string, row: import('./yaml.js').Row) => readonly Change[]} make
+   * The one way to a row in the file. The act says what it began with, and the row has to be that one in the text of now: `drawRows` knows
+   * after each change which one it is. One that is gone or says something else gets nothing, and nor does one whose change would make
+   * another property say something else. The answer is '' when it was written, or was there already, else the reason why not.
+   * @param {Seen} seen @param {(text: string, row: import('./yaml.js').Row, read: import('./yaml.js').Read) => readonly Change[]} make
    * @param {Spec | ((changes: readonly Change[]) => Spec)} [more] @param {readonly string[]} [names] other names that it is about
    */
-  edit(view, make, more = {}, names = []) {
+  edit(seen, make, more = {}, names = []) {
+    const { view } = seen
     const { read: had, text } = this.is
-    if (had === null || !this.isNow() || !this.rows.includes(view)) {
-      this.stale(view)
-      return false
+    const { row } = view
+    if (had === null || !this.isNow() || !this.holds(seen) || text.slice(row.from, row.to) !== seen.text) {
+      return `“${view.label()}” changed in the file meanwhile`
     }
-    const changes = make(text, view.row)
-    if (changes.length === 0) return true
-    return this.keeps(changes, [idOf(text, view.row), ...names]) && this.act(changes, typeof more === 'function' ? more(changes) : more)
+    const changes = make(text, row, had)
+    if (changes.length === 0) return ''
+    const why = this.breaks(changes, [idOf(text, row), ...names])
+    if (why !== '') return why
+    return this.act(changes, typeof more === 'function' ? more(changes) : more) ? '' : 'The file cannot be changed here'
   }
 
-  /** Whether all other properties stay what they are; else it is said. @param {readonly Change[]} changes @param {string[]} mine */
-  keeps(changes, mine) {
+  /** What other property would not stay what it is; '' when all do. @param {readonly Change[]} changes @param {string[]} mine */
+  breaks(changes, mine) {
     const { read: had, text } = this.is
-    if (had === null) return true
+    if (had === null) return ''
     const other = whatBreaks(text, after(text, changes), new Set(mine), had)
-    if (other === null) return true
+    if (other === null) return ''
     const what = other.trim().split('\n', 1)[0]
-    toast(what ? `Not done: “${what}” would not mean the same any more` : 'Not done: the properties could not be read any more')
-    return false
+    return what ? `“${what}” would not mean the same any more` : 'The properties could not be read any more'
+  }
+
+  /** An act that was not done: the field shows what the file has, and the reason is said. @param {Seen} seen @param {string} why */
+  refuse({ view }, why) {
+    if (this.rows.includes(view)) view.field?.put(view.row)
+    toast(`${why}, so nothing was done`)
   }
 
   /** What is no part of the file. @param {Parameters<typeof setProps.of>[0]} now */
@@ -667,31 +700,36 @@ export class Part {
     this.view.dispatch({ effects: setProps.of(now), annotations: own.of(true) })
   }
 
-  /** What is typed: all of one turn is one step back. @param {RowView} view @param {string} now */
-  write(view, now) {
+  /** What is typed: all of one turn is one step back. @param {Seen} seen @param {string} now @param {string} typed */
+  write(seen, now, typed) {
+    const { view } = seen
     const { doc } = this.view.state
     if (this.turn.view !== view && this.rows.includes(view)) this.begin(view)
-    const { typed } = this.turn
+    const more = this.turn.typed
     this.typing = view
-    const done = this.edit(view, (text, row) => setValue(text, row, now), (changes) => {
+    const why = this.edit(seen, (text, row) => setValue(text, row, now), (changes) => {
       const last = /** @type {Change} */ (changes.at(-1))
       return {
         selection: { anchor: last.from + last.insert.length },
         effects: view.asked ? setProps.of({ ask: null }) : [],
         // The second joins the first, however long somebody thinks between them.
-        userEvent: typed ? 'input.type.compose' : 'input.type',
-        annotations: [own.of(true), ...(typed ? [] : [isolateHistory.of('before')])],
+        userEvent: more ? 'input.type.compose' : 'input.type',
+        annotations: [own.of(true), ...(more ? [] : [isolateHistory.of('before')])],
       }
     })
     this.typing = null
-    if (!done) view.field?.put(view.row)
-    else if (this.view.state.doc !== doc) this.turn = { ...this.turn, typed: true }
+    if (why !== '') {
+      if (this.rows.includes(view)) view.field?.put(view.row)
+      if (typed === '') toast(`${why}, so nothing was done`)
+      else lose([typed], why)
+    } else if (this.view.state.doc !== doc) this.turn = { ...this.turn, typed: true }
     this.tell()
   }
 
-  /** @param {RowView} view @param {string} now */
-  set(view, now) {
-    if (!this.edit(view, (text, row) => setValue(text, row, now), { effects: setProps.of({ ask: null }) })) view.field?.put(view.row)
+  /** @param {Seen} seen @param {string} now */
+  set(seen, now) {
+    const why = this.edit(seen, (text, row) => setValue(text, row, now), { effects: setProps.of({ ask: null }) })
+    if (why !== '') this.refuse(seen, why)
   }
 
   press() {
@@ -700,41 +738,65 @@ export class Part {
     this.view.state.facet(around)?.folded(shut)
   }
 
-  /** @param {RowView} view @param {Type} type */
-  turnTo(view, type) {
-    const { row } = view
+  /** @param {Seen} seen @param {Type} type */
+  turnTo(seen, type) {
+    const { view } = seen
+    const { bad, row } = view
     const value = as(row, type)
-    if (value === undefined) {
+    if (bad !== null && this.holds(seen)) {
+      view.bad = null
+      lose([bad], 'It was no number')
+    }
+    if (value === undefined && this.holds(seen)) {
       this.note({ ask: { name: row.name, type, was: textOf(row) }, edit: null })
       return this.go(view)
     }
-    const make = (/** @type {string} */ text) => (Array.isArray(value) ? setList(text, row, value) : setValue(text, row, value))
-    if (!this.edit(view, make, { effects: setProps.of({ ask: null, edit: null, hint: [row.name, type] }) })) return
+    const why = this.edit(seen, (text, at) => {
+      const now = as(at, type) ?? ''
+      return Array.isArray(now) ? setList(text, at, now) : setValue(text, at, now)
+    }, { effects: setProps.of({ ask: null, edit: null, hint: [row.name, type] }) })
+    if (why !== '') return this.refuse(seen, why)
     this.go(view)
     if (type === 'date' && isTime(row.value)) toast(`The time, ${row.value.slice(11)}, is gone from the file`, this.view)
   }
 
   /** The value stays as it is, and so does its type. @param {RowView} view */
   keep(view) {
+    view.bad = null
     this.note({ ask: null })
     this.go(view)
   }
 
-  /** @param {RowView} view @param {string} typed */
-  makeText(view, typed) {
-    this.edit(view, (text, row) => setValue(text, row, yaml(typed)))
-    this.go(view)
+  /** @param {Seen} seen @param {string} typed what is no number */
+  makeText(seen, typed) {
+    const { view } = seen
+    view.bad = null
+    const why = this.edit(seen, (text, row) => setValue(text, row, yaml(typed)))
+    if (why !== '') {
+      lose([typed], why)
+      if (this.rows.includes(view)) view.field?.put(view.row)
+    }
+    this.go(this.rows.includes(view) ? view : undefined)
   }
 
-  /** What is typed becomes values of the list; one that is there already only shows itself. @param {RowView} view @param {string} typed */
-  addTo(view, typed) {
+  /**
+   * What is typed becomes values of the list; one that is there already only shows itself.
+   * @param {Seen} seen @param {string} typed @param {boolean} here the person is there still: what cannot be written stays in the field
+   */
+  addTo(seen, typed, here) {
+    const { view } = seen
     const { row, field } = view
-    const el = /** @type {HTMLInputElement | undefined} */ (field?.el)
+    const el = this.holds(seen) ? /** @type {HTMLInputElement | undefined} */ (field?.el) : undefined
     if (el) el.value = ''
     const have = row.items.map((i) => i.value)
     const all = [...new Set(typed.split(',').map((s) => (row.name === 'tags' ? bare(s).replace(/^#/, '') : bare(s))).filter(Boolean))]
     const fresh = all.filter((v) => !have.includes(v))
-    if (fresh.length > 0 && !this.edit(view, (text) => addItems(text, view.row, fresh)) && el) el.value = typed
+    const why = fresh.length === 0 && el ? '' : this.edit(seen, (text, at) => addItems(text, at, fresh))
+    if (why !== '') {
+      if (!here || !el) return lose([typed], why)
+      el.value = typed
+      toast(`${why}, so nothing was done`)
+    }
     this.tell()
     const again = all.find((v) => have.includes(v))
     if (again === undefined) return
@@ -744,19 +806,22 @@ export class Part {
     tell(`${again} is there already`)
   }
 
-  /** @param {RowView} view @param {number} n */
-  dropFrom(view, n) {
-    const { row } = view
-    if (!this.edit(view, (text) => dropItem(text, row, n))) return
-    tell(`${row.items[n]?.value} removed`)
+  /** @param {Seen} seen @param {number} n */
+  dropFrom(seen, n) {
+    const { view } = seen
+    const gone = view.row.items[n]?.value
+    const why = this.edit(seen, (text, row) => dropItem(text, row, n))
+    if (why !== '') return this.refuse(seen, why)
+    tell(`${gone} removed`)
     this.go(view)
   }
 
   /**
    * The name that was typed. False when another one has it: then the person decides, or, when they are elsewhere already, it stays.
-   * @param {RowView} view @param {boolean} here
+   * @param {Seen} seen @param {boolean} here
    */
-  rename(view, here) {
+  rename(seen, here) {
+    const { view } = seen
     const { input, row } = view
     // One that is gone has said so (`drawRows`).
     if (input === null || !this.rows.includes(view) || partOf(this.view) !== this) return true
@@ -765,56 +830,57 @@ export class Part {
       view.putBack()
       return true
     }
-    if (isLong(name)) {
-      if (!here) view.putBack()
-      return false
-    }
-    if (this.rows.some((r) => r !== view && r.row.name === name)) {
-      if (here) view.sayTaken(name)
-      else {
+    const long = tooLong(name)
+    if (long !== '' || this.rows.some((r) => r !== view && r.row.name === name)) {
+      if (!here) {
         view.putBack()
-        toast(`There is already a “${name}” here, so the name stays “${row.name}”`)
-      }
+        lose([name], long || `${taken(name)} and the name stays “${row.name}”`)
+      } else if (long === '') view.sayTaken(name)
+      else toast(long)
       return false
     }
     const { ask, hints } = this.is
     const type = hints.get(row.name) ?? (row.type === 'empty' && view.type !== 'empty' ? /** @type {Type} */ (view.type) : undefined)
     const effects = setProps.of({ ...(ask?.name === row.name ? { ask: { ...ask, name } } : {}), ...(type ? { hint: [name, type] } : {}) })
-    if (!this.edit(view, (text) => rename(text, row, name), { effects }, [name])) view.putBack()
+    const why = this.edit(seen, (text, at) => rename(text, at, name), { effects }, [name])
+    if (why !== '') {
+      view.putBack()
+      lose([name], why)
+    }
     return true
   }
 
-  /** @param {RowView} view @param {number} to the row it goes before @param {Piece | null} piece what of it gets the keys */
-  moveTo(view, to, piece) {
-    const { read, text } = this.is
+  /** @param {Seen} seen @param {number} to the row it goes before @param {Piece | null} piece what of it gets the keys */
+  moveTo(seen, to, piece) {
+    const { view } = seen
     const from = this.rows.indexOf(view)
-    if (from < 0) return this.stale(view)
-    if (read === null || to < 0 || to > this.rows.length || to === from || to === from + 1) return
+    if (from >= 0 && (to < 0 || to > this.rows.length || to === from || to === from + 1)) return
     const had = this.hasKeys()
     const { from: start, to: end } = view.row
-    const at = this.rows[to]?.row.from ?? /** @type {RowView} */ (this.rows.at(-1)).row.to + 1
+    const at = this.rows[to]?.row.from ?? (this.rows.at(-1)?.row.to ?? 0) + 1
     const now = to < from ? at : at - (end + 1 - start)
     // The person's notes on it go along.
     const goes = moving.of({ kind: 'property', was: { from: start, to: end }, now: { from: now, to: now + end - start } })
     const more = { annotations: [own.of(true), isolateHistory.of('full'), goes] }
-    if (!this.edit(view, () => move(text, read, from, to), more)) return
+    const why = this.edit(seen, (text, _, read) => move(text, read, from, to), more)
+    if (why !== '') return this.refuse(seen, why)
     if (piece !== null || had) this.go(view, piece ?? 'icon')
     tell(`${view.label()}: now ${this.rows.indexOf(view) + 1} of ${this.rows.length}`)
   }
 
-  /** @param {RowView} view */
-  remove(view) {
-    const { read, text } = this.is
-    const n = this.rows.indexOf(view)
-    if (read === null || n < 0) return this.stale(view)
-    const { row } = view
-    const [last, page] = [this.rows.length === 1, this.view]
-    if (last) page.focus()
-    if (!this.edit(view, () => remove(text, read, n, page.state.doc.length > this.is.end))) return
+  /** @param {Seen} seen */
+  remove(seen) {
+    const { view } = seen
+    const page = this.view
+    const last = this.rows.length === 1
+    if (last && this.holds(seen)) page.focus()
+    const [n, label] = [this.rows.indexOf(view), view.label()]
+    const why = this.edit(seen, (text, _, read) => remove(text, read, n, page.state.doc.length > this.is.end))
+    if (why !== '') return this.refuse(seen, why)
     // The last one took the part with it.
     if (last) page.dispatch({ selection: { anchor: 0 }, annotations: own.of(true), scrollIntoView: true })
     else this.go(this.rows[Math.min(n, this.rows.length - 1)], 'name')
-    toast(row.type === 'comment' ? 'Deleted the comment' : `Deleted “${view.label()}”`, page)
+    toast(view.row.type === 'comment' ? 'Deleted the comment' : `Deleted “${label}”`, page)
   }
 
   /** The address opens as the document's links do. @param {RowView} view @param {MouseEvent | KeyboardEvent} e */
@@ -850,34 +916,60 @@ export class Part {
     return this.view.state.field(draft)
   }
 
-  /** The new row has a name, and only now is it in the file. False when another has it. @param {string} name @param {boolean} [go] */
-  add(name, go = true) {
+  /**
+   * The new row has a name, and only now is it in the file. The answer is '', or the reason why not.
+   * @param {string} name @param {boolean} go
+   */
+  add(name, go) {
     const { view, is } = this
+    const way = view.state.field(draft)
     // Another program wrote over the place that it was begun at.
-    if (!this.isNow() || view.state.field(draft) === null) return false
-    if (this.rows.some((r) => r.row.name === name)) {
-      if (go) this.new?.sayTaken(name)
-      return false
-    }
-    // What cannot be read has no end to put it at.
-    if (isLong(name) || (is.read !== null && is.read.wrong !== null)) return false
-    const { changes, caret } = add(is.read, name, view.state.field(draft) === 'dash')
-    if (!this.keeps(changes, [name])) return false
+    if (!this.isNow() || way === null) return 'The file changed meanwhile'
+    if (this.rows.some((r) => r.row.name === name)) return taken(name)
+    // What cannot be read has no end to put it at, and what begins with dashes and is not shown may be some: a second block would hide it.
+    const hidden = is.read === null ? way !== 'dash' && hidesProperties(view.state.doc) : is.read.wrong !== null
+    if (hidden) return 'The properties here cannot be read'
+    if (tooLong(name) !== '') return tooLong(name)
+    const { changes, caret } = add(is.read, name, way === 'dash')
+    const why = this.breaks(changes, [name])
+    if (why !== '') return why
+    const typed = typedName(view)
     // It is in the file now, and not lost with its row.
     forget(view)
     if (!this.act(changes, { selection: { anchor: caret }, effects: setDraft.of(null) })) {
-      this.new?.keep(name)
-      return false
+      this.new?.keep(typed)
+      return 'The file cannot be changed here'
     }
     // The part may be another one now: it stands for other lines.
     const now = partOf(view)
     if (go) now?.go(now.rows.at(-1))
-    return true
+    return ''
+  }
+
+  /** The same for who is there still: the name stays in its field when it cannot be. @param {string} name @param {boolean} [go] */
+  addNew(name, go = true) {
+    const why = this.add(name, go)
+    if (why === taken(name)) this.new?.sayTaken(name)
+    else if (why !== '') toast(why)
+    return why === ''
+  }
+
+  /** Who leaves the new row leaves its name in the file, or hears why it is not there. */
+  leaveNew() {
+    if (this.new === null) return
+    const why = this.new.value === '' ? '' : this.add(this.new.value, false)
+    this.dropName(why || undefined)
+    this.stopNew()
+  }
+
+  /** What was typed for a new one, and is not in the file. @param {string} [why] */
+  dropName(why) {
+    lose([typedName(this.view)], why)
+    forget(this.view)
   }
 
   /** Nothing new after all. */
   stopNew() {
-    forget(this.view)
     if (this.new !== null) this.view.dispatch({ effects: setDraft.of(null), annotations: own.of(true) })
   }
 }

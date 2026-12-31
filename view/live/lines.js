@@ -65,9 +65,13 @@ const ends = new WeakMap()
  * @param {State} state
  */
 export function propertiesEnd(state) {
-  if (state.field(draft, false) === 'dash') return 0
-  let end = ends.get(state.doc)
-  if (end === undefined) ends.set(state.doc, end = endIn(state.doc))
+  return state.field(draft, false) === 'dash' ? 0 : endOf(state.doc)
+}
+
+/** The same, whatever is being named. @param {State['doc']} doc */
+export function endOf(doc) {
+  let end = ends.get(doc)
+  if (end === undefined) ends.set(doc, end = endIn(doc))
   return end
 }
 
@@ -91,14 +95,11 @@ export function endIn(doc) {
 }
 
 /**
- * Whether other programs may take the start of this text for properties though it is not drawn as some: too long, or unreadable after an
- * empty line. New ones above it would hide them. @param {State['doc']} doc
+ * Whether other programs may take the start of this text for properties though it is not drawn as some: too long, not closed yet, or
+ * unreadable after an empty line. New ones above it would hide them. A file that only begins with a rule is one of these as well: nobody
+ * can say which it is. @param {State['doc']} doc
  */
-export function hidesProperties(doc) {
-  if (!/^---[ \t]*$/.test(doc.line(1).text) || endIn(doc) > 0) return false
-  const end = closingIn(doc)
-  return end > 0 && /\n[^\s#:-][^\n:]*:(?:[ \t]|\n)/.test(doc.sliceString(0, end))
-}
+export const hidesProperties = (doc) => /^---[ \t]*$/.test(doc.line(1).text) && endOf(doc) === 0
 
 /** A list's mark with the room after it: more than four spaces are a block of code in the item. @param {RegExpExecArray} mark */
 function lengthOf([all, , gap = '']) {

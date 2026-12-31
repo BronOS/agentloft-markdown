@@ -20,6 +20,7 @@ import { savedPictures } from './saving.js'
 import { draft } from './properties/draft.js'
 import { partOf } from './properties/part.js'
 import { props } from './properties/state.js'
+import { passOver, recorded, steps, strays } from './properties/steps.js'
 import { sourceLooks } from './source.js'
 import { standardLists } from './standard.js'
 import { cells, spotOf } from './tables/cells.js'
@@ -43,7 +44,7 @@ export const modeOf = (state) => state.facet(shown)
 function only(mode) {
   const all = [shown.of(mode), EditorView.editorAttributes.of({ 'data-mode': mode })]
   // Last of all extensions, so the numbers stand where the SDK's own do: between the notes' numbers and the text.
-  if (mode === 'source') return [...all, sourceLooks, Prec.lowest([lineNumbers(), highlightActiveLineGutter()])]
+  if (mode === 'source') return [...all, sourceLooks, recorded(true), Prec.lowest([lineNumbers(), highlightActiveLineGutter()])]
   // Of a file that can be changed only Reading says that it cannot; of any other the SDK's editor does it in each mode.
   if (mode === 'reading') return [...all, drawnText, EditorState.readOnly.of(true), EditorView.editable.of(false)]
   // The menu's keys come before those of the text, while it is open.
@@ -67,14 +68,16 @@ const locked = ViewPlugin.define((view) => {
     const no = all.findIndex((tr) => tr.docChanged && tr.startState.readOnly && tr.annotation(Transaction.addToHistory) !== false
       && !(tr.annotation(ticked) === true && tr.startState.facet(ticks)))
     // What comes after a refused one was made for the text it would have left.
-    if (no !== 0) send(no < 0 ? all : all.slice(0, no))
+    const [one] = all
+    if (no < 0 && all.length === 1 && one !== undefined && strays(one)) send(passOver(one))
+    else if (no !== 0) send(no < 0 ? all : all.slice(0, no))
   }
   return {}
 })
 
 /** The modes as an extension of the editor. @param {Mode} mode the first one @param {import('/sdk/1/view.js').OpenFile} file */
 export const modes = (mode, file) => [
-  EditorView.lineWrapping, standardLists, theFile.of(file), locked, placing, brackets, notes, draft, props, folded, refs, known,
+  EditorView.lineWrapping, standardLists, theFile.of(file), locked, placing, brackets, notes, draft, props, steps, folded, refs, known,
   pictures, pasting, savedPictures, lastFormat, looks, textPairs, ticks.of(!file.readOnly), box.of(only(mode)),
 ]
 

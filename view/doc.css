@@ -420,7 +420,7 @@ html, body { height: 100%; }
   .md-chips, .md-name { cursor: auto; }
   .al-chip { padding-right: 8px; }
 }
-#md-toast { position: absolute; z-index: 6; inset: auto 0 24px; display: grid; justify-items: center; pointer-events: none; }
+#md-toast { position: absolute; z-index: 6; inset: auto 0 24px; display: grid; gap: 8px; justify-items: center; pointer-events: none; }
 #md-toast .al-toast { max-width: calc(100% - 32px); box-sizing: border-box; pointer-events: auto; }
 #md-names { box-sizing: border-box; width: 250px; max-height: 262px; overflow: auto; }
 #md-names [role='option'] { display: flex; align-items: center; gap: 10px; min-height: 30px; box-sizing: border-box; padding: 4px 8px;

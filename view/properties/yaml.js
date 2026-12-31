@@ -304,7 +304,7 @@ function rowsOf(lines) {
       else if (bare(s) !== '' && !/^[ \t]*#/.test(s)) break
     }
     // A text that keeps the empty lines below it (`|+`): they are what it says.
-    if ([v, ...lines.slice(i + 1, j).map((l) => bare(l.text))].some((s) => KEEPS.test(s))) {
+    if ((deep ? [v] : [v, ...lines.slice(i + 1, j).map((l) => bare(l.text))]).some((s) => KEEPS.test(s))) {
       while (j < lines.length && bare(/** @type {Line} */ (lines[j]).text) === '') j++
     }
     const under = lines.slice(i + 1, j)
@@ -432,12 +432,8 @@ export function setValue(text, row, now) {
   const { colon, at, type, style } = row
   // Of a list with an item a line all of them go.
   if (type === 'list' && style === 'block') return [{ from: colon, to: row.to, insert: now === '' ? '' : ` ${now}` }]
-  // The one space that each row has before its value goes along; others are the person's.
-  if (now === '') {
-    const from = at.from === colon + 1 && text[colon] === ' ' ? colon : at.from
-    return at.to > at.from ? [{ from, to: at.to, insert: '' }] : []
-  }
   if (at.to > at.from) return only(text, at, now)
+  if (now === '') return []
   // After a `name:` that has nothing the spaces are at the end of a line, where nobody sees them.
   return text[colon] === ' ' ? [{ from: colon + 1, to: colon + 1, insert: now }] : [{ from: colon, to: colon, insert: ` ${now}` }]
 }

@@ -86,7 +86,7 @@ export class New {
       const item = make('div', '', { role: 'option', id: `${ID}-${n}` }, icon(type === undefined ? 'plus' : iconOf(type, name)),
         make('span', 'name', {}, type === undefined ? `“${name}”` : name), make('span', 'hint', {}, words))
       item.addEventListener('pointermove', () => n !== this.now && this.go(n))
-      item.addEventListener('click', () => this.part.add(name))
+      item.addEventListener('click', () => this.part.addNew(name))
       return item
     }))
     this.box.hidden = false

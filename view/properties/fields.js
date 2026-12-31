@@ -39,10 +39,10 @@ export function button(name, words, press, stop = true) {
 }
 
 /** Letters that are typed one by one, and no word of an input method that is still being chosen. */
-/** @param {HTMLInputElement | HTMLTextAreaElement} el @param {() => void} type */
+/** @param {HTMLInputElement | HTMLTextAreaElement} el @param {(word: string | null) => void} type the word that was chosen, if one was */
 export function onTyping(el, type) {
-  el.addEventListener('input', (e) => /** @type {InputEvent} */ (e).isComposing || type())
-  el.addEventListener('compositionend', type)
+  el.addEventListener('input', (e) => /** @type {InputEvent} */ (e).isComposing || type(null))
+  el.addEventListener('compositionend', (e) => type(/** @type {CompositionEvent} */ (e).data))
 }
 
 /** What takes letters: nobody corrects them, and nothing is offered of what was typed before. */
@@ -64,7 +64,7 @@ const inOne = (s) => s.split(/[\n\r]/).map((l, n, { length }) => (n === 0 ? l.tr
 /** @param {RowView} view @returns {Field} */
 function text(view) {
   const el = make('textarea', 'md-vl', { ...LETTERS, rows: '1', placeholder: 'Empty', 'data-part': 'value' })
-  onTyping(el, () => {
+  onTyping(el, (word) => {
     // One line: what is pasted with several becomes one.
     if (/[\n\r]/.test(el.value)) {
       const at = inOne(el.value.slice(0, el.selectionStart)).length
@@ -72,7 +72,7 @@ function text(view) {
       el.setSelectionRange(at, at)
     }
     const { quote, was, loose } = view.part.turn
-    view.write(loose ? typed(el.value) : yaml(quote === '' ? bare(el.value) : el.value, { quote, was }))
+    view.write(loose ? typed(el.value) : yaml(quote === '' ? bare(el.value) : el.value, { quote, was }), word ?? el.value)
     view.part.fit([el])
   })
   return { dom: el, el, put: (row) => setText(el, view.asked ? '' : row.value) }
@@ -87,7 +87,7 @@ function number(view) {
     if (good) el.removeAttribute('aria-invalid')
     else el.setAttribute('aria-invalid', 'true')
     view.bad = good ? null : bare(el.value)
-    if (good && !(view.asked && s === '')) view.write(s)
+    if (good && !(view.asked && s === '')) view.write(s, el.value)
   })
   return {
     dom: el,
@@ -103,20 +103,10 @@ function number(view) {
 /** @param {RowView} view @returns {Field} */
 function checkbox(view) {
   const el = make('input', '', { type: 'checkbox', tabindex: view.fixed ? '-1' : '0', 'data-part': 'value' })
-  /** From the press on: another program may tick it before the hand is up, and the click would say the opposite of what was meant. */
-  /** @type {import('./part.js').Seen | null} */
-  let seen = null
   if (view.fixed) {
     el.setAttribute('aria-disabled', 'true')
     el.addEventListener('click', (e) => e.preventDefault())
-  } else {
-    for (const way of ['pointerdown', 'keydown']) el.addEventListener(way, () => { seen = view.part.seen(view) })
-    el.addEventListener('change', () => {
-      if (seen === null || view.part.holds(seen)) view.set(String(el.checked))
-      else view.part.stale(view)
-      seen = null
-    })
-  }
+  } else el.addEventListener('change', () => view.set(String(el.checked)))
   return {
     dom: make('div', 'md-vl md-tickbox', {}, el),
     el,
@@ -137,10 +127,10 @@ const date = (kind) => (view) => {
     // A year that is still being typed is one of long ago.
     if (el.value !== '' && Number(el.value.slice(0, 4)) >= 1000) {
       const seconds = /:\d\d:\d\d$/.test(value) && /T\d\d:\d\d$/.test(el.value) ? ':00' : ''
-      view.write((value.includes(' ') ? el.value.replace('T', ' ') : el.value) + seconds)
+      view.write((value.includes(' ') ? el.value.replace('T', ' ') : el.value) + seconds, el.value)
       el.classList.remove('md-none')
     } else if (el.value === '' && !el.validity.badInput && value !== '' && !view.asked) {
-      view.write('')
+      view.write('', '')
       el.classList.add('md-none')
     }
   })
@@ -197,7 +187,7 @@ function list(view) {
   if (!fixed) {
     dom.append(el)
     dom.addEventListener('click', (e) => e.target === dom && el.focus({ preventScroll: true }))
-    onTyping(el, () => el.value.includes(',') && part.addTo(view, el.value))
+    onTyping(el, () => el.value.includes(',') && part.addTo(view.seen, el.value, true))
     for (const way of ['focus', 'blur']) el.addEventListener(way, place)
   }
   let shown = ''
@@ -212,7 +202,7 @@ function list(view) {
         const chips = row.items.map(({ value }, n) => {
           const chip = make('span', 'al-chip', value.length > 40 ? { title: value } : {}, make('span', '', {}, value))
           if (!fixed) {
-            const cross = button('', '', () => part.dropFrom(view, n), false)
+            const cross = button('', '', () => part.dropFrom(part.begunOf(view), n), false)
             cross.append(icon('close'))
             cross.dataset.part = 'cross'
             cross.setAttribute('aria-label', `Remove ${value}`)

@@ -28,11 +28,9 @@ export function closeStale(part) {
 export function choose(part, view) {
   const { row } = view
   const n = part.rows.indexOf(view)
-  const seen = part.seen(view)
-  /** Should a press come all the same. @param {() => void} act */
-  const still = (act) => () => (part.holds(seen) ? act() : part.stale(view))
+  const { seen } = view
   // Others may come and go above it while the menu is open.
-  const to = (/** @type {number} */ by) => still(() => part.moveTo(view, part.rows.indexOf(view) + by, 'icon'))
+  const to = (/** @type {number} */ by) => () => part.moveTo(seen, part.rows.indexOf(view) + by, 'icon')
   const plain = row.type === 'raw' || row.type === 'comment'
   // An address is a text that opens; and while a value does not fit, no type is the one that it is.
   const is = view.asked ? null : row.type === 'link' || view.type === 'empty' ? 'text' : view.type
@@ -42,19 +40,19 @@ export function choose(part, view) {
     words: /** @type {string} */ (WORDS[type]),
     on: type === is,
     ...(type !== is && as(row, type) === undefined ? { hint: `needs ${NEEDS[/** @type {keyof typeof NEEDS} */ (type)]}` } : {}),
-    press: still(() => type !== is && part.turnTo(view, type)),
+    press: () => type !== is && part.turnTo(seen, type),
   }))
   const alt = mac ? '⌥' : 'Alt+'
   const { left, bottom } = view.icon.getBoundingClientRect()
   view.icon.setAttribute('aria-expanded', 'true')
   const menu = pop({ left, bottom: bottom - 2 }, view.label(), false, [
-    ...(plain ? [{ icon: /** @type {const} */ ('pen'), words: 'Edit in Source', press: still(() => part.toSource(view)) }] : types),
+    ...(plain ? [{ icon: /** @type {const} */ ('pen'), words: 'Edit in Source', press: () => part.toSource(view) }] : types),
     { icon: 'goup', words: 'Move up', key: [`${alt}↑`, 'Alt+ArrowUp'], off: n === 0, apart: true, press: to(-1) },
     {
       icon: 'godown', words: 'Move down', key: [`${alt}↓`, 'Alt+ArrowDown'], off: n === part.rows.length - 1,
       press: to(2),
     },
-    { icon: 'trash', words: 'Delete', danger: true, apart: true, press: still(() => part.remove(view)) },
+    { icon: 'trash', words: 'Delete', danger: true, apart: true, press: () => part.remove(seen) },
   ], () => {
     if (now?.menu !== menu) return
     now = null

@@ -2,6 +2,7 @@
 
 import { icon } from '../menu.js'
 import { button, LETTERS, make, onTyping, setText } from './fields.js'
+import { lose } from './say.js'
 import { own } from './state.js'
 
 /** @typedef {import('./part.js').Part} Part */
@@ -19,7 +20,14 @@ export class Broken {
     this.el.readOnly = part.fixed
     this.dom = make('div', '', {}, this.notice, this.el)
     this.el.addEventListener('focus', () => { this.typed = false })
-    onTyping(this.el, () => this.write())
+    // A word is chosen for the text that was there when it was begun.
+    let begun = ''
+    this.el.addEventListener('compositionstart', () => { begun = part.is.text })
+    onTyping(this.el, (word) => {
+      if (word === null || begun === part.is.text) return this.write()
+      lose([word])
+      if (this.read !== null) this.el.value = part.is.text.slice(this.read.inner.from, this.read.inner.to)
+    })
   }
 
   hasKeys() {
