@@ -2,7 +2,7 @@
 // and numbers it; what is here it does another way. An item goes with all that is in it, so its lines keep their places below it.
 
 import * as sdk from '/sdk/1/editor.js'
-import { markOf } from './live/lines.js'
+import { markOf, readLine } from './live/lines.js'
 
 const { ensureSyntaxTree, indentUnit, syntaxTree } = sdk.language
 const { countColumn } = sdk.state
@@ -312,4 +312,39 @@ export function endItem(state) {
   const close = before(item) !== null && /[^\s>]/.test(above)
   const changes = state.changes({ from: line.from, to: line.to, insert: close ? `${quotes.trimEnd()}\n${quotes}` : quotes })
   return { changes, selection: sdk.state.EditorSelection.single(changes.mapPos(line.to, 1)) }
+}
+
+/**
+ * Enter on a line of a quote or a callout that has no words: the quote ends, of one in another the inner one. An empty line comes before
+ * the next words, or they would go on with it. Null when the caret is on no such line.
+ * @param {State} state @returns {Done | null}
+ */
+export function endQuote(state) {
+  const { main, ranges } = state.selection
+  if (!main.empty || ranges.length > 1) return null
+  const { doc } = state
+  const line = doc.lineAt(main.head)
+  const lead = /^([ \t>]*)>[ \t]*$/.exec(line.text)?.[1]
+  if (lead === undefined || main.head <= line.from + lead.length) return null
+  const is = readLine(state, line)
+  // In code a `>` may be the code's.
+  if (is.raw !== null || is.marks.at(-1)?.kind !== 'quote') return null
+  const close = line.number > 1 && /[^\s>]/.test(doc.line(line.number - 1).text)
+  const changes = state.changes({ from: line.from, to: line.to, insert: close ? `${lead.trimEnd()}\n${lead}` : lead })
+  return { changes, selection: sdk.state.EditorSelection.single(changes.mapPos(line.to, 1)) }
+}
+
+/**
+ * Backspace right before the words of a heading: they are plain text, without any of its marks. Null when the caret is elsewhere.
+ * @param {State} state @returns {Done | null}
+ */
+export function plainHeading(state) {
+  const { main, ranges } = state.selection
+  if (!main.empty || ranges.length > 1) return null
+  const line = state.doc.lineAt(main.head)
+  const { marks, words, tail } = readLine(state, line)
+  const mark = marks.at(-1)
+  if (mark?.kind !== 'heading' || main.head !== words) return null
+  const changes = state.changes([{ from: mark.from, to: mark.to }, ...(tail < line.to ? [{ from: tail, to: line.to }] : [])])
+  return { changes, selection: sdk.state.EditorSelection.single(mark.from) }
 }

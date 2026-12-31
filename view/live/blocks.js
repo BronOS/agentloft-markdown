@@ -1,6 +1,6 @@
 // Whole blocks: code, callouts and the properties at the top of a file. Each is drawn line by line, as a box out of the boxes of its lines,
 // and never as one piece in place of them. So a block is as high with the caret in it as without: the lines of its fences are always there,
-// thin as the box's own edge, and only their characters come and go. Nothing below a block moves when it is drawn or typed in.
+// and only their characters come and go. In Reading, where nobody sees them, they are thinner. Nothing below a block moves when it is drawn or typed in.
 
 import * as sdk from '/sdk/1/editor.js'
 import { view as page } from '/sdk/1/view.js'

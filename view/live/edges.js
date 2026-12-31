@@ -5,6 +5,7 @@
 import * as sdk from '/sdk/1/editor.js'
 import { propertiesEnd, readLine } from './lines.js'
 import { outside } from './marks.js'
+import { placed } from './placed.js'
 
 const { EditorSelection, EditorState } = sdk.state
 
@@ -18,7 +19,8 @@ const { EditorSelection, EditorState } = sdk.state
 function edge(state, pos, other, held) {
   if (pos < propertiesEnd(state)) return pos
   const line = state.doc.lineAt(pos)
-  const touched = (/** @type {number} */ from, /** @type {number} */ to) => state.selection.ranges.some((r) => r.from <= to && r.to >= from)
+  const ranges = state.field(placed) ? state.selection.ranges : []
+  const touched = (/** @type {number} */ from, /** @type {number} */ to) => ranges.some((r) => r.from <= to && r.to >= from)
   const hidden = (/** @type {number} */ from, /** @type {number} */ to) =>
     (pos === other || other <= from || other >= to) && (!touched(from, to) || (held && pos !== other))
   const { title, words, tail } = readLine(state, line)

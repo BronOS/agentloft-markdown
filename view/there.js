@@ -35,6 +35,17 @@ export const known = StateField.define({
 /** Whether it is known that this link opens nothing. @param {State} state @param {import('./links.js').Meaning} to */
 export const isGone = (state, to) => to.kind === 'file' && (to.folder || state.field(known, false)?.get(to.path) === false)
 
+/**
+ * The folder of a file that is to be made, when it may be missing too: agentloft makes files and no folders, and says only which files are
+ * there. Null when it is there for sure: this file's own, one that it is in, or one with a file that is there.
+ * @param {State} state @param {string} path
+ */
+export function newFolder(state, path) {
+  const folder = path.slice(0, Math.max(0, path.lastIndexOf('/')))
+  if (/^(?:\/|\.{0,2}(?:\/|$))*$/.test(folder)) return null
+  return [...state.field(known)].some(([p, is]) => is && p.startsWith(`${folder}/`)) ? null : folder
+}
+
 /** So long an answer is good. */
 const GOOD_MS = 15_000
 /** agentloft takes two questions a second for long, and so many paths in one. */

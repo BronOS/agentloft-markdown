@@ -6,8 +6,9 @@ import * as sdk from '/sdk/1/editor.js'
 import { stateOf } from '../testkit/node.mjs'
 import { lastFormat, looksOf, press, wrap } from '../view/format.js'
 import { adding, named, THINGS } from '../view/insert.js'
-import { endItem, moveItems } from '../view/lists.js'
+import { endItem, endQuote, moveItems, plainHeading } from '../view/lists.js'
 import { parsedTo } from '../view/tables/edits.js'
+import { isRule } from '../view/tables/made.js'
 
 const { countColumn, EditorSelection, EditorState } = sdk.state
 const { syntaxTree } = sdk.language
@@ -479,6 +480,53 @@ test('a long list goes at once, and not item by item', async () => {
   // Item by item it took a minute.
   assert.ok(performance.now() - start < 3000)
   assert.equal(done.changes.newLength, state.doc.length + 2 * 5000)
+})
+
+// ── Quotes and headings ──
+
+const after = async (run, marked) => {
+  const state = await stateAt(marked)
+  const done = run(state)
+  return done === null ? null : shown(state.update(done).state)
+}
+
+test('Enter on an empty line of a quote ends it', async () => {
+  for (const [from, to] of [
+    ['> a\n> ^', '> a\n\n^'],
+    ['> a\n>^', '> a\n\n^'],
+    ['> a\n>\n> ^', '> a\n>\n^'],
+    ['> a\n> ^\n> b', '> a\n\n^\n> b'],
+    ['> [!NOTE] T\n> x\n> ^', '> [!NOTE] T\n> x\n\n^'],
+    ['> > a\n> > ^', '> > a\n>\n> ^'],
+    ['- > a\n  > ^', '- > a\n\n  ^'],
+    ['> ^', '^'],
+    ['> a^', null],
+    ['> ```\n> > ^\n> ```', null],
+    ['```\n> ^\n```', null],
+    ['> - ^', null],
+  ]) assert.equal(await after(endQuote, from), to, JSON.stringify(from))
+})
+
+test('Backspace before the words of a heading makes them plain', async () => {
+  for (const [from, to] of [
+    ['## ^Head', '^Head'],
+    ['a\n\n###### ^Head ##\n\nb', 'a\n\n^Head\n\nb'],
+    ['> # ^Head', '> ^Head'],
+    ['## ^', '^'],
+    ['## H^ead', null],
+    ['^## Head', null],
+    ['^Head\n===', null],
+    ['```\n# ^a\n```', null],
+  ]) assert.equal(await after(plainHeading, from), to, JSON.stringify(from))
+})
+
+test('a line of dashes is known by its columns', () => {
+  for (const [text, width] of [['---\\|---', 2], ['\\|---\\|---\\|', 2], ['\\| - \\| - \\|', 2], ['---', 1], ['\\|--\\|', 1]]) {
+    assert.ok(isRule(text, width), text)
+  }
+  for (const [text, width] of [['---', 2], ['---\\|---', 3], ['-', 1], ['', 1], [':--\\|---', 2], ['a\\|---', 2], ['\\|\\|', 1]]) {
+    assert.ok(!isRule(text, width), text)
+  }
 })
 
 // ── The menu ──

@@ -174,6 +174,88 @@ test('a header and Enter make a table, in one step of undo', async ({ doc }) => 
   await is(doc, 'a | b\n\n')
 })
 
+test('the line of dashes that one writes by habit below a new header is taken for the one that is there', async ({ doc }) => {
+  const made = '| Name | Work |\n|---|---|\n|  |  |\n'
+  for (const dashes of ['---|---', '|---|---|', '| --- | --- |']) {
+    await doc.open('\n')
+    await doc.at('')
+    await doc.type('| Name | Work |')
+    await doc.press('Enter')
+    await doc.type(dashes)
+    await doc.press('Enter')
+    await is(doc, made)
+    await doc.type('Alpha')
+    await is(doc, made.replace('|  |  |', '| Alpha |  |'))
+  }
+  // Who was elsewhere meanwhile means what they write.
+  await doc.open('\n')
+  await doc.at('')
+  await doc.type('| Name | Work |')
+  await doc.press('Enter', 'Tab', 'Shift+Tab')
+  await doc.type('---|---')
+  await doc.press('Enter')
+  expect(await doc.text()).toContain('---\\|---')
+})
+
+test('Enter on an empty line of a quote or a callout ends it, in one step of undo', async ({ doc }) => {
+  for (const quote of ['> said', '> [!NOTE] Said\n> more']) {
+    await doc.open(`${quote}\n`)
+    await doc.at(quote.split(/\s/).at(-1), { after: true })
+    await doc.press('Enter', 'Enter')
+    await doc.type('out')
+    await is(doc, `${quote}\n\nout\n`)
+    await doc.press('Mod+z', 'Mod+z')
+    await is(doc, `${quote}\n> \n`)
+  }
+})
+
+test('Backspace before the words of a heading takes its whole mark, in one step of undo', async ({ doc }) => {
+  await doc.open('x\n\n### Head\n')
+  await doc.at('Head')
+  await doc.press('Backspace')
+  await is(doc, 'x\n\nHead\n')
+  await doc.press('Mod+z')
+  await is(doc, 'x\n\n### Head\n')
+})
+
+test('a click below the text begins a new line, and a drag or a click in a text that is only read does not', async ({ doc, page }) => {
+  const below = async () => {
+    const box = await doc.body.boundingBox()
+    return [box.x + 200, box.y + 400]
+  }
+  for (const [text, then] of [
+    ['# Only\nlast', '# Only\nlast\nZ'], ['- item', '- item\n\nZ'], ['> said', '> said\n\nZ'], ['```js\nx\n```', '```js\nx\n```\nZ'],
+    ['last\n', 'last\nZ'], ['# Head', '# Head\nZ'],
+  ]) {
+    await doc.open(text)
+    await page.mouse.click(...await below())
+    await doc.type('Z')
+    await is(doc, then)
+  }
+  await doc.press('Mod+z', 'Mod+z')
+  await is(doc, '# Head')
+  await doc.open('last')
+  const [x, y] = await below()
+  // There and back.
+  await page.mouse.move(x, y)
+  await page.mouse.down()
+  await page.mouse.move(x + 60, y - 60, { steps: 4 })
+  await page.mouse.move(x, y, { steps: 4 })
+  await page.mouse.up()
+  await page.mouse.click(x, y, { button: 'right' })
+  await page.keyboard.press('Escape')
+  await page.mouse.move(x, y)
+  await page.keyboard.down('Shift')
+  await page.mouse.click(x, y)
+  await page.keyboard.up('Shift')
+  await is(doc, 'last')
+  await doc.mode('Reading')
+  await page.mouse.click(x, y)
+  await doc.open('last', { readOnly: true })
+  await page.mouse.click(x, y)
+  await is(doc, 'last')
+})
+
 test('lists: Enter goes on, Enter on an empty item ends it, Tab goes in and out', async ({ doc }) => {
   await doc.open('\n')
   await doc.at('')

@@ -372,6 +372,57 @@ test('who types in a folded part, finds something in it or goes to a line of it 
   expect(await two()).toBe(true)
 })
 
+test('the arrow of a folded heading turns at once and stays, also beside the marks', async ({ doc, page }) => {
+  for (const words of ['five', 'three', 'Two']) {
+    await doc.open(FOLDED)
+    await doc.at(words)
+    if (words === 'Two') await doc.press(process.platform === 'darwin' ? 'Meta+Alt+[' : 'Control+Shift+[')
+    else await fold(doc, 'Two').click()
+    await page.mouse.move(700, 650)
+    const arrow = fold(doc, 'Two')
+    await expect(arrow).toHaveAttribute('aria-expanded', 'false')
+    await expect(arrow).toHaveCSS('opacity', '1')
+    const box = await arrow.boundingBox()
+    expect(box.x).toBeGreaterThanOrEqual(0)
+    for (const mark of await page.locator('.md-heading .md-seen').all()) {
+      expect(box.x + box.width).toBeLessThanOrEqual((await mark.boundingBox()).x + 1)
+    }
+    await arrow.click()
+    await expect(arrow).toHaveAttribute('aria-expanded', 'true')
+  }
+})
+
+test('a fence has room in its box, and is upright in a callout', async ({ doc, page }) => {
+  await doc.open('x\n\n```ts\nconst a = 1\n```\n\n> [!NOTE]\n> ```js\n> let b\n> ```\n')
+  for (const code of ['const', 'let b']) {
+    await doc.at(code)
+    const at = await page.locator('.md-fence.md-here .md-line').evaluateAll((all) => all.map((e) => {
+      const [line, words] = [e.closest('.cm-line').getBoundingClientRect(), e.getBoundingClientRect()]
+      const slanted = [e, ...e.querySelectorAll('*')].some((x) => getComputedStyle(x).fontStyle !== 'normal')
+      return { over: words.top - line.top, under: line.bottom - words.bottom, slanted }
+    }))
+    expect(at).toHaveLength(2)
+    expect(at[0].over).toBeGreaterThanOrEqual(6)
+    expect(at[1].under).toBeGreaterThanOrEqual(6)
+    expect(at.map((x) => x.slanted)).toEqual([false, false])
+  }
+})
+
+test('Source: the properties are plain, and the kind of a callout is no link', async ({ doc, page }) => {
+  await doc.open('---\na: \'[x](y)\'\nb: 2\n---\n\n# Head\n\n> [!WARNING] w\n> [l](m.md)\n')
+  await doc.mode('Source')
+  await doc.parsed()
+  const looks = (words) => page.locator('.cm-line', { hasText: words }).evaluate((e) => [...e.querySelectorAll('span')].map((s) => {
+    const { fontWeight, textDecorationLine } = getComputedStyle(s)
+    return `${fontWeight} ${textDecorationLine}`
+  }))
+  for (const words of ['a:', 'b: 2']) expect(new Set(await looks(words))).not.toContain('700 none')
+  expect((await looks('a:')).join()).not.toContain('underline')
+  expect((await looks('[!WARNING]')).join()).not.toContain('underline')
+  expect((await looks('Head')).join()).toContain('700')
+  expect((await looks('[l]')).join()).toContain('underline')
+})
+
 test('what is folded stays so in Source and back, and when another program writes in it', async ({ doc }) => {
   await doc.open(FOLDED)
   await doc.at('five')

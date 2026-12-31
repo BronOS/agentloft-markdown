@@ -193,6 +193,32 @@ test('a link to no file looks different, and a click offers to make it or to cha
   expect(await doc.caret()).toBe(TEXT.indexOf('(docs/)') + 6)
 })
 
+test('a link that is the first thing opens by a click, each time, until the caret is placed there', async ({ doc, page }) => {
+  await doc.open('[Back](b.md)\n\ntext\n', { files: ['b.md'] })
+  await link(doc, 'Back').click()
+  await link(doc, 'Back').click()
+  expect(await opened(doc)).toEqual(['b.md', 'b.md'])
+  await expect(page.locator('.md-on')).toHaveCount(0)
+  await doc.press('ArrowRight')
+  await link(doc, 'Back').click()
+  expect(await opened(doc)).toHaveLength(2)
+})
+
+test('a file that is not made since its folder is missing: that is said', async ({ doc, page }) => {
+  await doc.open('x [deep](sub/none.md) [near](near.md) [up](../up.md) [there](docs/new.md) [is](docs/is.md)\n', { files: ['docs/is.md'] })
+  await doc.at('x')
+  await expect(link(doc, 'deep')).toHaveClass(/md-gone/)
+  await link(doc, 'deep').click()
+  await menu(doc).getByRole('menuitem', { name: 'Make sub/none.md' }).click()
+  await expect(page.getByRole('status')).toHaveText('Not made: there is no folder “sub” here')
+  for (const words of ['near', 'up', 'there']) {
+    await link(doc, words).click()
+    await menu(doc).getByRole('menuitem', { name: /^Make/ }).click()
+    await doc.drawn()
+    await expect(page.locator('.md-pop')).toHaveCount(0)
+  }
+})
+
 test('the link by an id is changed where its address stands', async ({ doc, page }) => {
   await open(doc)
   await link(doc, 'by id').click()

@@ -1,15 +1,18 @@
-// The keys for one who writes: bold, italic and a link, a mark typed over what is selected, Enter below the header of a table, and lists.
+// The keys for one who writes: bold, italic and a link, a mark typed over what is selected, Enter below the header of a table, and the ends
+// of lists, quotes and headings.
 // They come before the keys of the SDK's language, which does the rest of a list: it goes on with it at Enter, and numbers it.
 
 import * as sdk from '/sdk/1/editor.js'
 import { press, wrap } from './format.js'
-import { endItem, moveItems } from './lists.js'
-import { propertiesEnd } from './live/lines.js'
+import { endItem, endQuote, moveItems, plainHeading } from './lists.js'
+import { isAway } from './live/headings.js'
+import { propertiesEnd, readLine } from './live/lines.js'
 import { parsedTo, tableAt, tableFromHeader } from './tables/edits.js'
-import { canType } from './tables/found.js'
+import { canType, foundAt } from './tables/found.js'
+import { made, making } from './tables/made.js'
 
 const { Prec } = sdk.state
-const { EditorView, keymap } = sdk.view
+const { EditorView, ViewPlugin, keymap } = sdk.view
 const { isolateHistory } = sdk.commands
 
 /** @typedef {import('./live/lines.js').View} View */
@@ -61,6 +64,7 @@ function makeTable(view) {
   view.dispatch({
     changes,
     selection: { anchor: cell?.from ?? head },
+    ...(cell === undefined ? {} : { effects: making.of(cell.from) }),
     userEvent: 'input.table',
     scrollIntoView: true,
     annotations: isolateHistory.of('full'),
@@ -68,18 +72,79 @@ function makeTable(view) {
   return true
 }
 
-/** @param {(state: import('./live/lines.js').State) => import('./lists.js').Done | null} change @returns {(view: View) => boolean} */
-const inList = (change) => (view) => {
+/**
+ * @param {(state: import('./live/lines.js').State) => import('./lists.js').Done | null} change @param {string} [userEvent]
+ * @returns {(view: View) => boolean}
+ */
+const inList = (change, userEvent = 'input.list') => (view) => {
   const { state } = view
   // The parser takes a list of the properties for one of the text.
   if (!canType(state) || state.selection.main.from < propertiesEnd(state)) return false
   const done = change(state)
   if (done === null) return false
   if (!done.changes.empty) {
-    view.dispatch({ ...done, userEvent: 'input.list', scrollIntoView: true, annotations: isolateHistory.of('full') })
+    view.dispatch({ ...done, userEvent, scrollIntoView: true, annotations: isolateHistory.of('full') })
   }
   return true
 }
+
+/** How far a hand moves in a click, in pixels. */
+const STILL = 4
+
+/** A press in the empty space below the text, which may become a click there. */
+const pressed = ViewPlugin.define(() => ({
+  /** @type {{ x: number, y: number } | null} */
+  now: null,
+}))
+
+/** A line below the last one, to type in. @param {View} view */
+function newLine(view) {
+  const { state } = view
+  const last = state.doc.line(state.doc.lines)
+  const { raw, indent } = readLine(state, last)
+  // Right below a list or a quote the words would still be its own, and those below HTML too.
+  const apart = raw === null ? indent > 0 : raw.language === null || indent > 0
+  const insert = apart ? '\n\n' : '\n'
+  view.dispatch({
+    changes: { from: last.to, insert },
+    selection: { anchor: last.to + insert.length },
+    userEvent: 'input',
+    scrollIntoView: true,
+    annotations: isolateHistory.of('full'),
+  })
+}
+
+/** A click below the text begins a new line there, unless the last one is empty. Below a table `tables/cells.js` does so. */
+const below = [pressed, EditorView.domEventHandlers({
+  mousedown(e, view) {
+    const press = view.plugin(pressed)
+    if (press === null) return false
+    press.now = null
+    const { state, contentDOM } = view
+    const plain = e.button === 0 && e.detail === 1 && !(e.shiftKey || e.altKey || e.metaKey || e.ctrlKey)
+    const end = contentDOM.lastElementChild?.getBoundingClientRect().bottom ?? Infinity
+    // The click that closes a menu is no more than that.
+    if (!plain || e.target !== contentDOM || e.clientY <= end || document.querySelector(':popover-open') !== null) return false
+    const last = state.doc.line(state.doc.lines)
+    if (!canType(state) || !/\S/.test(last.text) || foundAt(state, last.to) !== null || isAway(state, last.to)) return false
+    press.now = { x: e.clientX, y: e.clientY }
+    return false
+  },
+  mousemove(e, view) {
+    const press = view.plugin(pressed)
+    // Who drags selects, also when the hand comes back.
+    if (press?.now && Math.hypot(e.clientX - press.now.x, e.clientY - press.now.y) >= STILL) press.now = null
+  },
+  click(e, view) {
+    const press = view.plugin(pressed)
+    if (!press?.now) return false
+    const { x, y } = press.now
+    press.now = null
+    if (Math.hypot(e.clientX - x, e.clientY - y) >= STILL || !view.state.selection.main.empty) return false
+    newLine(view)
+    return true
+  },
+})]
 
 const ofText = (/** @type {View} */ view) => ({ view, cell: null })
 /** In the text, in Live and in Source. */
@@ -87,8 +152,11 @@ export const looks = Prec.highest(keymap.of(formatKeys(ofText)))
 /** In the text, only in Live. */
 export const writing = [
   wraps(ofText),
+  below,
+  made,
   Prec.highest(keymap.of([
-    { key: 'Enter', run: (view) => makeTable(view) || inList(endItem)(view) },
+    { key: 'Enter', run: (view) => makeTable(view) || inList(endItem)(view) || inList(endQuote)(view) },
+    { key: 'Backspace', run: inList(plainHeading, 'delete.heading') },
     { key: 'Tab', run: inList((s) => moveItems(s, false)), shift: inList((s) => moveItems(s, true)) },
   ])),
 ]

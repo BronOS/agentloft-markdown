@@ -8,7 +8,7 @@ import { goTo, headings, wordsOf } from './live/headings.js'
 import { linkAt } from './live/refs.js'
 import { headingFor, meaningOf } from './links.js'
 import { pop, unpop } from './menu.js'
-import { heard, isGone, known, theFile } from './there.js'
+import { heard, isGone, known, newFolder, theFile } from './there.js'
 
 const { EditorSelection } = sdk.state
 const { EditorView, ViewPlugin, keymap } = sdk.view
@@ -43,15 +43,18 @@ let since = null
 export function follow(view, to, spot, split, address) {
   const file = view.state.facet(theFile)
   if (file === null) return
-  /** @param {Promise<void>} opening */
-  const quietly = (opening) => {
+  /** @param {Promise<void>} opening @param {string | null} [folder] the file was to be made in this one, and nobody knows if it is there */
+  const quietly = (opening, folder = null) => {
     const learn = (/** @type {boolean} */ is) => {
       if (to.kind !== 'file' || (view.state.field(known).get(to.path) ?? true) === is) return
       view.dispatch({ effects: heard.of(new Map([[to.path, is]])) })
     }
     opening.then(() => learn(true), (/** @type {any} */ e) => {
       // The person said no, or was asked too often; and that there is no such file agentloft told them.
-      if (e?.reason === 'notFound') learn(false)
+      if (e?.reason === 'notFound') {
+        learn(false)
+        if (folder !== null) pop(spot, `Not made: there is no folder “${folder}” here`, true, [])
+      }
       else if (e?.code !== 'cancelled' && e?.code !== 'limited') pop(spot, 'This link could not be opened', true, [])
     })
   }
@@ -86,11 +89,13 @@ export function follow(view, to, spot, split, address) {
     if (/^(?:top)?$/i.test(to.id)) return void (view.scrollDOM.scrollTop = 0)
     return ask('There is no such heading here', true, change)
   }
-  const open = () => quietly(file.openLink(to.path, { split, ...(to.line === null ? {} : { line: to.line }) }))
+  const open = (folder = /** @type {string | null} */ (null)) =>
+    quietly(file.openLink(to.path, { split, ...(to.line === null ? {} : { line: to.line }) }), folder)
   if (to.folder) return ask('This is a folder, and does not open here', true, change)
   if (!isGone(view.state, to)) return open()
   // agentloft asks before it makes the file.
-  ask('This file is not there', false, [{ icon: 'fileplus', words: `Make ${to.path}`, press: open }, ...change])
+  const make = () => open(newFolder(view.state, to.path))
+  ask('This file is not there', false, [{ icon: 'fileplus', words: `Make ${to.path}`, press: make }, ...change])
 }
 
 /**

@@ -85,6 +85,7 @@ test('a heading’s mark has the size and weight of its text, and hangs beside i
 
 test('the marks of the caret’s line and piece show, and go when the caret or the keys go', async ({ doc, page }) => {
   await doc.open('# One\n\nsome **bold** and `code`\n\n- item\n')
+  await doc.at('One')
   expect(await seen(doc)).toEqual(['# '])
   await doc.at('bold')
   expect(await seen(doc)).toEqual(['**', '**'])
@@ -109,6 +110,74 @@ test('the marks of the caret’s line and piece show, and go when the caret or t
   expect(await seen(doc)).toEqual([])
   await doc.mode('Source')
   await expect(page.locator('[class*=md-]')).toHaveCount(0)
+})
+
+test('a caret that nobody placed touches nothing; the first key or click on it does', async ({ doc, page }) => {
+  for (const text of ['# One\n\nwords\n', '---\na: 1\n---\n', '**bold** words\n', '- [ ] task\n']) {
+    await doc.open(text)
+    await doc.parsed()
+    await expect(doc.body).toBeFocused()
+    expect(await doc.caret()).toBe(0)
+    await expect(page.locator('.md-here, .md-seen, .md-mark')).toHaveCount(0)
+    // A key that does nothing by itself is none.
+    await doc.press('Shift')
+    await expect(page.locator('.md-here')).toHaveCount(0)
+    await doc.press('ArrowLeft')
+    await expect(page.locator('.md-seen, .md-mark, .md-fence.md-here').first()).toBeVisible()
+  }
+  await doc.open('# One\n\nwords\n')
+  const box = await page.locator('.md-heading').boundingBox()
+  await page.mouse.click(box.x + 69, box.y + box.height / 2)
+  await doc.drawn()
+  expect(await seen(doc)).toEqual(['# '])
+  // A box is ticked, and that is all.
+  await doc.open('- [ ] task\n')
+  await boxes(doc).click()
+  expect(await doc.text()).toBe('- [x] task\n')
+  expect(await seen(doc)).toEqual([])
+  // The edge of a line is the line's, also at the first click.
+  await doc.open('**bold**\n')
+  const bold = await page.locator('.md-bold').boundingBox()
+  await page.mouse.click(bold.x + bold.width + 60, bold.y + 8)
+  await doc.type('x')
+  expect(await doc.text()).toBe('**bold**x\n')
+})
+
+test('a place that agentloft gives counts as one', async ({ doc }) => {
+  await doc.open('# One\n\nwords\n', { line: 1 })
+  expect(await seen(doc)).toEqual(['# '])
+})
+
+test('brackets that belong together have a box in code, and none in prose', async ({ doc, page }) => {
+  await doc.open('see [a](b.md) (and)\n\n> [!NOTE] x\n\n```js\nf(1)\n```\n\n`g(2)`\n')
+  const box = page.locator('.cm-matchingBracket, .cm-nonmatchingBracket')
+  for (const mode of ['Live', 'Source']) {
+    await doc.mode(mode)
+    for (const prose of ['[a]', '(b.md', '(and', '[!NOTE']) {
+      await doc.at(prose)
+      await expect(box, `${mode} ${prose}`).toHaveCount(0)
+    }
+    for (const code of ['(1)', '(2)']) {
+      await doc.at(code)
+      await expect(box, `${mode} ${code}`).toHaveText(['(', ')'])
+    }
+  }
+})
+
+test.describe(() => {
+  test.use({ viewport: { width: 360, height: 700 } })
+  test('on a narrow page no mark is cut off', async ({ doc, page }) => {
+    const text = '###### Six\n\n##### Five\n\n> > ###### In two\n\n> [!NOTE]\n> ###### In a box\n\n123456789. many\n\n- [ ] do\n\n## Two\n\nx\n'
+    await doc.open(text)
+    for (const words of ['Six', 'Five', 'In two', 'In a box', 'many', 'do', 'Two']) {
+      await doc.at(words)
+      for (const mark of await page.locator('.md-seen').all()) {
+        const box = await mark.boundingBox()
+        expect(box.x, words).toBeGreaterThanOrEqual(0)
+      }
+    }
+    expect(await page.locator('.md-here .md-seen').evaluate((e) => getComputedStyle(e).fontSize)).toBe('20px')
+  })
 })
 
 test('nothing is drawn anew while the mouse button is held', async ({ doc, page }) => {

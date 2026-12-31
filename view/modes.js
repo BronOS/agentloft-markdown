@@ -4,16 +4,19 @@
 // The whole module, and never a part of it by its name: a name that an older agentloft does not have would stop the page from loading.
 import * as sdk from '/sdk/1/editor.js'
 import { bar } from './bar.js'
+import { brackets } from './brackets.js'
 import { lastFormat } from './format.js'
 import { inserting } from './insert.js'
 import { looks, writing } from './keys.js'
 import { drawnText, ticked, ticks } from './live/draw.js'
 import { folded } from './live/headings.js'
+import { placing } from './live/placed.js'
 import { refs } from './live/refs.js'
 import { notes } from './notes.js'
 import { pasting } from './paste.js'
 import { pictures } from './pictures.js'
 import { savedPictures } from './saving.js'
+import { sourceLooks } from './source.js'
 import { cells, spotOf } from './tables/cells.js'
 import { known, theFile } from './there.js'
 
@@ -35,7 +38,7 @@ export const modeOf = (state) => state.facet(shown)
 function only(mode) {
   const all = [shown.of(mode), EditorView.editorAttributes.of({ 'data-mode': mode })]
   // Last of all extensions, so the numbers stand where the SDK's own do: between the notes' numbers and the text.
-  if (mode === 'source') return [...all, Prec.lowest([lineNumbers(), highlightActiveLineGutter()])]
+  if (mode === 'source') return [...all, sourceLooks, Prec.lowest([lineNumbers(), highlightActiveLineGutter()])]
   // Of a file that can be changed only Reading says that it cannot; of any other the SDK's editor does it in each mode.
   if (mode === 'reading') return [...all, drawnText, EditorState.readOnly.of(true), EditorView.editable.of(false)]
   // The menu's keys come before those of the text, while it is open.
@@ -66,7 +69,7 @@ const locked = ViewPlugin.define((view) => {
 
 /** The modes as an extension of the editor. @param {Mode} mode the first one @param {import('/sdk/1/view.js').OpenFile} file */
 export const modes = (mode, file) => [
-  EditorView.lineWrapping, theFile.of(file), locked, notes, folded, refs, known, pictures, pasting, savedPictures,
+  EditorView.lineWrapping, theFile.of(file), locked, placing, brackets, notes, folded, refs, known, pictures, pasting, savedPictures,
   lastFormat, looks, ticks.of(!file.readOnly), box.of(only(mode)),
 ]
 

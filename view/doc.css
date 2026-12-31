@@ -53,6 +53,13 @@ html, body { height: 100%; }
 /* Source: the file itself, its first line below the switch. */
 #text > .cm-editor[data-mode='source'] > .cm-scroller > .cm-content { padding: 48px 0 60px; }
 
+/* In Reading nobody sees the fences, but for one that is never closed. */
+#text > .cm-editor[data-mode='reading'] > .cm-scroller > .cm-content > .md-raw.md-fence:not(.md-here) {
+  line-height: 12px;
+  &.md-raw-top { --over: 4px; }
+  &.md-raw-end { --under: 5px; }
+}
+
 @media (max-width: 620px) {
   #text { --wide: 58px; --narrow: 26px; }
 }
@@ -108,12 +115,11 @@ html, body { height: 100%; }
   &.md-raw-end { --gap-under: 2px; --under: 14px; }
   &.md-raw-top::after { border-top-width: 1px; border-start-start-radius: var(--al-radius-m); border-start-end-radius: var(--al-radius-m); }
   &.md-raw-end::after { border-bottom-width: 1px; border-end-start-radius: var(--al-radius-m); border-end-end-radius: var(--al-radius-m); }
-  /* A fence is the box's edge, whether one sees it or not: the code never moves. */
-  &.md-fence { font: 12.5px/12px var(--al-font-mono); }
-  &.md-fence.md-raw-top { --over: 4px; }
-  &.md-fence.md-raw-end { --under: 5px; }
-  &.md-fence .md-line { position: relative; top: 3px; }
-  &.md-fence .md-line span { color: inherit; }
+  /* A fence has its room, whether one sees it or not: the code never moves. */
+  &.md-fence { font: 12.5px/16px var(--al-font-mono); }
+  &.md-fence.md-raw-top { --over: 10px; }
+  &.md-fence.md-raw-end { --under: 9px; }
+  &.md-fence .md-line span { color: inherit; font-style: inherit; }
   &.md-beside { --out: 100px; }
   .md-corner {
     position: absolute; z-index: 1; top: calc(var(--box-over, 0px) + 7px); right: calc(var(--after) + var(--right, 0px) + 6px);
@@ -149,6 +155,7 @@ html, body { height: 100%; }
 
   &.md-prop { font-size: 13px; line-height: 1.75; }
   &.md-prop.md-fence { font: 12.5px/12px var(--al-font-mono); }
+  &.md-prop.md-fence .md-line { position: relative; top: 3px; }
   .md-key { display: inline-block; min-width: 88px; color: var(--al-fg-subtle); }
   &:not(.md-here) .md-colon { visibility: hidden; }
 
@@ -159,8 +166,11 @@ html, body { height: 100%; }
   }
   @media (prefers-reduced-motion: no-preference) { .md-fold svg { transition: rotate .12s; } }
   .md-fold[aria-expanded='false'] svg { rotate: -90deg; }
+  /* Of a folded part it stays, left of the marks. */
+  &.md-here > .md-fold[aria-expanded='false'] { inset-inline-start: max(0px, var(--before) - 24px - var(--marks, 0) * var(--size)); }
+  &.md-here:has(> .md-fold[aria-expanded='false']) { --spare: 24px; }
   &:hover > .md-fold, .md-fold:focus, .md-fold[aria-expanded='false'] { opacity: 1; }
-  &.md-here > .md-fold { opacity: 0; pointer-events: none; }
+  &.md-here > .md-fold[aria-expanded='true'] { opacity: 0; pointer-events: none; }
   .md-more { height: auto; margin: 0; padding: 0 6px; border: 0; background: none; color: var(--al-fg-subtle); font: inherit;
     line-height: 1; }
   .md-more:hover { color: var(--al-fg); }
@@ -172,7 +182,10 @@ html, body { height: 100%; }
     color: var(--al-fg-subtle);
   }
   .md-seen, .md-box { visibility: visible; }
+  /* As large as the words, unless there is no room for so many: `######` on a narrow page. */
+  .md-seen { font-size: min(1em, (var(--before) + var(--at) - var(--spare, 3px)) / var(--wide-as)); line-height: 1lh; }
   .md-item { padding-inline-end: 4px; }
+  .md-item.md-seen { --spare: 7px; }
   .md-dot::after { content: '•'; position: absolute; inset-inline-end: 8px; visibility: visible; }
   .md-tick { cursor: pointer; }
   .md-box { padding-inline-end: 8px; }
@@ -248,7 +261,9 @@ html, body { height: 100%; }
     text-align: start; }
   :is(th, td):last-child { border-right: 0; }
   tbody tr:last-child td, thead:has(+ tbody:empty) th { border-bottom: 0; }
-  th { font-weight: 650; background: var(--al-surface-3); }
+  /* Its ground is behind what is selected, as a box's is. */
+  th { position: relative; font-weight: 650; }
+  th::before { content: ''; position: absolute; z-index: -8; inset: 0; background: var(--al-surface-3); pointer-events: none; }
   .md-cell, .md-on .cm-content { min-height: 1.5em; padding: 6px 11px; white-space: pre-wrap; overflow-wrap: break-word;
     word-break: normal; }
   .md-on { cursor: text; }
@@ -288,6 +303,16 @@ html, body { height: 100%; }
 .md-into { outline: 2px solid var(--al-accent); outline-offset: -2px; }
 /* What is selected in a cell is drawn there. */
 #text > .cm-editor.md-in-table > .cm-scroller > :is(.cm-selectionLayer, .cm-cursorLayer) { display: none; }
+/* What goes over a table is drawn once, behind it, as in the text. The browser would paint its own over it. */
+#text > .cm-editor:not(.md-in-table) > .cm-scroller > .cm-content > .md-table {
+  &::selection, ::selection { background: transparent; }
+}
+/* Source: what the parser takes for a heading and for a link (`source.js`). */
+#text > .cm-editor > .cm-scroller > .cm-content > .cm-line {
+  &.src-prop span:not(.cm-specialChar), .src-kind span:not(.cm-specialChar) { color: inherit; font: inherit; text-decoration: none; }
+  &.src-fence { color: var(--al-term-dim); }
+  .src-kind { color: var(--al-term-dim); font-style: italic; }
+}
 @keyframes md-late { from { visibility: hidden; } }
 
 /* A letter goes a little below its line, which cuts off what is too long. */

@@ -156,6 +156,9 @@ class Bar {
     if (of.bottom <= text.top || of.top >= text.bottom) return null
     const room = { left: 8, right: innerWidth - 8, top: Math.max(text.top, 0) + 4, bottom: Math.min(text.bottom, innerHeight) - 8 }
     const tools = document.getElementById('tools')?.getBoundingClientRect()
+    // Above a cell of the first rows a column's handle may stand: then above that, where the table is not covered either.
+    const handle = cell?.td.closest('.md-table')?.querySelector('.md-ch')?.getBoundingClientRect()
+    if (handle && of.top - GAP - NOTE.height < handle.bottom) of.top = Math.min(of.top, handle.top)
     const taken = [...(tools ? [tools] : []), ...this.note(from, to)]
     const seen = { ...of, top: Math.max(of.top, text.top), bottom: Math.min(of.bottom, text.bottom) }
     // It has a size only while it is shown.

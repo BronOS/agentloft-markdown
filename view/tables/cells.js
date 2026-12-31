@@ -21,6 +21,7 @@ import { drawAgain, drawCell, tdOf } from './drawn.js'
 import { addRow, around, cellAfter, endOf, fromSource, mended } from './edits.js'
 import { canType, chosen, foundAt, fromCell, heldIn, kept, placeAt, tableOf, tables } from './found.js'
 import { handlesOf, onHandle } from './handles.js'
+import { isRule, made } from './made.js'
 import { byHand, picked } from './picked.js'
 
 const { Annotation, ChangeSet, EditorState, Prec, StateEffect, Transaction } = sdk.state
@@ -614,6 +615,15 @@ class Cells {
     return this.open(now, to.r, to.c, goes(view.state, now))
   }
 
+  /** The line of dashes that somebody writes below a new header goes: the table has it. @param {number} width */
+  meantRule(width) {
+    const { ed, from } = /** @type {Open} */ (this.now)
+    const { doc } = ed.state
+    if (this.view.state.field(made, false) !== from || !isRule(doc.toString(), width)) return false
+    ed.dispatch({ changes: { from: 0, to: doc.length }, userEvent: 'delete', annotations: isolateHistory.of('full') })
+    return true
+  }
+
   /** The row that one is in goes one up or down, as a line of the text does by the same key. @param {-1 | 1} by */
   moveRow(by) {
     const { table, r, c } = this.here()
@@ -668,6 +678,7 @@ class Cells {
         key: 'Enter',
         run: () => {
           const { found, table, r, c } = this.here()
+          if (this.meantRule(table.width)) return true
           return table.rows[r + 1] ? this.open(found, r + 1, c) : this.addRow(c)
         },
         shift: (ed) => {

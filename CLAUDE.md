@@ -15,10 +15,11 @@ in `docs/plans/`. It needs agentloft 0.12.0.
   inside a line. Hidden marks stay in the page (`md-off`, `md-hang`), so that the words neither move nor part; `edges.js` keeps the caret
   and what is deleted out of the marks at the edge of a line. `blocks.js` has code, callouts and the properties at the top, `headings.js`
   the document's headings and what is folded, `still.js` keeps the caret's line in place when the parser comes to the text around it.
+  `placed.js` knows whether anybody placed the caret yet: until then no marks show at the start of the file.
   `refs.js` finds the address of a link or a picture, also one that stands on a line of its own (`[id]: address`).
 - `view/tables/`: `found.js` knows every table of the text and draws it in place of its lines, `drawn.js` is what one sees of it, `cells.js`
   the one cell that is typed in, with an editor of its own. `handles.js` has what lies around a table: the handles to drag and with a menu,
-  and the `+`. All of it goes through `edit` in `cells.js`: one change, one step to undo, and the caret in the cell where one goes on.
+  and the `+`. `made.js` knows the first cell of a table that Enter just made. All of it goes through `edit` in `cells.js`: one change, one step to undo, and the caret in the cell where one goes on.
 - `view/tables/edits.js`: a table read out of the text, and its edits as plain functions: changes out, no page. An outer pipe is added only
   where the row would be no row without it. `test/edits.test.mjs` tries thousands of random tables; after a change there run it once with
   many more (`seed <= 200000`, half a minute).
@@ -30,6 +31,7 @@ in `docs/plans/`. It needs agentloft 0.12.0.
 - `view/format.js`: bold, italic, struck, code and links on what is selected, as plain functions, and `press`, which does it in an editor
   (`bar.js`: the bar, `keys.js`: the keys, both for the text and for cells). `lists.js`: items in and out, and where a list ends.
   `insert.js`: the menu of `/`.
+- `view/source.js`: the little that Source draws. `brackets.js`: boxes around matching brackets, only in code.
 - `view/paste.js`: what is pasted: cells of a sheet or a page as a table, an address over words as a link, only text into a cell.
   `saving.js`: pictures that are pasted or dropped, saved by agentloft first and linked then.
 - `view/outline.js`: the outline, a menu of the headings. `menu.js` has the keys of a menu, and the small one beside a word.
@@ -59,7 +61,8 @@ daemon built.
   changed behaviour once in each engine that matters; after a small correction, only what failed or what it touches. All suites once, in
   task 12.
 - **A block is as high with the caret in it as without.** It is a box out of its lines' own boxes, never a piece in place of them; its
-  fences are always there, thin as the box's edge, and only their characters come and go (`test/page/blocks.mjs`).
+  fences are always there, with room for them in Live and thinner in Reading, and only their characters come and go
+  (`test/page/blocks.mjs`).
 - A cell's change goes into the document first, and the cell takes it only when the document did: undo, the guard of a text that is only
   read and a change on disk are the document's alone. Which cell is open says the document's selection. The open cell's element is never
   moved on the page while the table changes around it, or Safari loses the caret. Whatever is typed, the table keeps its shape and its

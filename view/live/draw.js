@@ -3,10 +3,11 @@
 
 import * as sdk from '/sdk/1/editor.js'
 import { corners, drawProperty } from './blocks.js'
-import { besideFold, drawFold, folding, isAway } from './headings.js'
+import { besideFold, drawFold, folded, folding, isAway } from './headings.js'
 import { drawLine, isTicked, propertiesEnd, readLine, tickAt } from './lines.js'
 import { atEdges } from './edges.js'
 import { drawMarks } from './marks.js'
+import { placed } from './placed.js'
 import { still } from './still.js'
 import { following } from '../follow.js'
 import { arrows } from '../pictures.js'
@@ -166,12 +167,14 @@ const drawing = ViewPlugin.fromClass(class {
   /** @returns {readonly Part[]} */
   where() {
     const { state } = this.view
-    return this.focused && state.facet(EditorView.editable) ? state.selection.ranges.map(({ from, to }) => ({ from, to })) : []
+    const shows = this.focused && state.field(placed) && state.facet(EditorView.editable)
+    return shows ? state.selection.ranges.map(({ from, to }) => ({ from, to })) : []
   }
 
   /** @param {import('/sdk/1/editor.js').view.ViewUpdate} u */
   update(u) {
-    const other = u.docChanged || u.selectionSet
+    const other = u.docChanged || u.selectionSet || u.startState.field(folded) !== u.state.field(folded)
+      || u.startState.field(placed) !== u.state.field(placed)
       || u.transactions.some((tr) => tr.reconfigured || tr.effects.some((e) => e.is(again) || e.is(heard)))
     if (!other && !u.viewportChanged && syntaxTree(u.startState) === syntaxTree(u.state)) return
     if (!this.held) this.shown = this.where()

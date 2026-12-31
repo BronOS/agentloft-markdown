@@ -82,6 +82,13 @@ function columnOf(state, item) {
   return countColumn(line.text, 4, at - line.from + long)
 }
 
+/**
+ * How wide the marks at the start of a line are, at most, in the size of its letters. Where the room beside the words is less, they are
+ * made smaller (`doc.css`).
+ * @param {string} text
+ */
+const wide = (text) => [...text].reduce((n, c) => n + (c === '\t' ? .58 : /[\s.]/.test(c) ? .29 : .66), 0).toFixed(2)
+
 /** What a line is. @param {State} state @param {Line} line @returns {Read} */
 export function readLine(state, line) {
   const { text } = line
@@ -284,10 +291,12 @@ export function drawLine(state, line, touched, tick) {
   // The fences of a block show with the caret anywhere in it.
   if (raw === null ? on : touched(raw.from, raw.to) || !raw.closed) names.push('md-here')
   const side = read.rtl ? 'right' : 'left'
+  const [first] = read.marks
   const style = [
     indent > 0 || raw !== null ? `--in: ${indent + (raw === null ? 0 : PAD)}px` : '',
     callout !== null && callout.at > 0 ? `--callout: ${callout.at}px` : '',
     raw !== null && indent > 0 ? `--raw: ${indent}px` : '',
+    on && kind === 'heading' && first !== undefined ? `--marks: ${wide(state.sliceDoc(first.from, read.words))}` : '',
     read.bars.length > 0 ? `--bars: ${read.bars.map(() => 'var(--bar)').join(', ')}` : '',
     read.bars.length > 0 ? `--bars-at: ${read.bars.map((x) => `${side} calc(var(--before) + ${x}px) top 0`).join(', ')}` : '',
   ].filter(Boolean).join('; ')
@@ -298,9 +307,9 @@ export function drawLine(state, line, touched, tick) {
 
   /** @param {number} from @param {number} to @param {number} at @param {string} name */
   const hang = (from, to, at, name) => {
-    out.push(Decoration.mark({ class: `md-hang ${name}`, attributes: { style: `--at: ${at}px` } }).range(from, to))
+    const style = `--at: ${at}px; --wide-as: ${wide(state.sliceDoc(from, to))}`
+    out.push(Decoration.mark({ class: `md-hang ${name}`, attributes: { style } }).range(from, to))
   }
-  const [first] = read.marks
   if (on && first !== undefined && read.marks.at(-1)?.kind === 'heading') {
     // `> ## ` and `- ## ` hang in one piece: a heading's mark has no room of its own in there.
     hang(first.from, read.words, first.at, first.kind === 'quote' || first.kind === 'heading' ? 'md-seen' : 'md-item md-seen')

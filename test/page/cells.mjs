@@ -841,3 +841,24 @@ test('from Live to Source and back one is in the same cell', async ({ doc }) => 
   await doc.type('!')
   expect(await doc.text()).toBe(DOC.replace('1 day', '1 days!'))
 })
+
+test('the bar over words in a cell keeps off the column’s handle', async ({ doc, page }) => {
+  await doc.open('x\n\ny\n\n| Name | Status |\n|---|---|\n| a | word |\n| c | other |\n')
+  for (const words of ['Status', 'word', 'other']) {
+    await page.getByText(words, { exact: true }).dblclick()
+    const bar = page.locator('.md-bar')
+    await expect(bar).toBeVisible()
+    await doc.drawn()
+    const [a, b] = [await bar.boundingBox(), await page.locator('.md-ch').boundingBox()]
+    expect(a.y + a.height <= b.y || a.y >= b.y + b.height, words).toBe(true)
+  }
+})
+
+test('a selection over a table is painted once', async ({ doc, page }) => {
+  await doc.open('up\n\n| Name | Status |\n|---|---|\n| a | b |\n\nafter\n')
+  const own = () => page.locator('.md-table').evaluate((e) => [e, ...e.querySelectorAll('td, th, .md-cell')]
+    .map((x) => getComputedStyle(x, '::selection').backgroundColor))
+  await doc.at('up')
+  await doc.press('Mod+a')
+  expect(new Set(await own())).toEqual(new Set(['rgba(0, 0, 0, 0)']))
+})
