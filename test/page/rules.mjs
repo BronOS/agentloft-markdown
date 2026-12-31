@@ -221,6 +221,39 @@ test('an empty line beside a table goes when nothing comes to the table by it', 
   await isOn(doc, '1,1')
 })
 
+test('a list, a rule or a line of `=` begun right below a table leaves it a table', async ({ doc }) => {
+  const is = async (text) => {
+    expect(await doc.text()).toBe(text)
+    await expect(table(doc)).toHaveCount(1)
+    await expect(table(doc).locator('tr')).toHaveCount(2)
+  }
+  const below = TABLE.length + 1
+  for (const words of ['- item', '---', '===', '-']) {
+    for (const [lead, all] of [['', TABLE], ['> ', TABLE.replace(/^/gm, '> ')]]) {
+      await doc.open(`${all}\n${lead}`)
+      await put(doc, all.length + 1 + lead.length)
+      for (let n = 1; n <= words.length; n++) {
+        await doc.type(words[n - 1])
+        await is(`${all}\n${lead.trim()}\n${lead}${words.slice(0, n)}`)
+      }
+    }
+    await doc.open(`${TABLE}\n`)
+    await put(doc, below)
+    await doc.paste({ 'text/plain': words })
+    await expect(table(doc)).toHaveCount(1)
+    await is(`${TABLE}\n${words === '- item' ? '' : '\n'}${words}`)
+  }
+  // Typed over a line that ends the table, and what is left of one.
+  await doc.open(`${TABLE}\n# Head\n`)
+  await put(doc, below, below + 6)
+  await doc.type('-')
+  await is(`${TABLE}\n\n-\n`)
+  await doc.open(`${TABLE}\n- item\n`)
+  await put(doc, below + 1, below + 6)
+  await doc.press('Backspace')
+  await is(`${TABLE}\n\n-\n`)
+})
+
 test('the key for the next hit goes past those that are no cell’s', async ({ doc }) => {
   const two = `${DOC}\n${TABLE}\n\nlast --- one\n`
   await doc.open(two)

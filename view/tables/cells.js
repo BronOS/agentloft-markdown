@@ -7,6 +7,7 @@
 // into cells by itself.
 
 import * as sdk from '/sdk/1/editor.js'
+import { moving } from '../carry.js'
 import { followAt, mac } from '../follow.js'
 import { foldKeys } from '../live/headings.js'
 import { refs } from '../live/refs.js'
@@ -578,8 +579,9 @@ class Cells {
    * @param {{ r: number, c: number }} seat where the caret is before it: there an undo brings it back
    * @param {{ r: number, c: number } | null} to null when there is no table any more: the caret is where it was
    * @param {string} userEvent @param {boolean} [same] the cell is the same one, and the caret stays between the same letters
+   * @param {import('../carry.js').Move} [move] the notes go along with it
    */
-  edit(found, changes, seat, to, userEvent, same = false) {
+  edit(found, changes, seat, to, userEvent, same = false, move) {
     const { view } = this
     if (!canType(view.state)) return false
     const place = chosen(view.state)
@@ -601,7 +603,7 @@ class Cells {
       const { doc } = view.state
       const then = view.state.update({ changes }).state
       const selection = to === null ? { anchor: changes[0]?.from ?? 0 } : goes(then, foundAt(then, found.from))
-      view.dispatch({ changes, selection, userEvent, annotations: isolateHistory.of('full') })
+      view.dispatch({ changes, selection, userEvent, annotations: [isolateHistory.of('full'), ...(move ? [moving.of(move)] : [])] })
       // The document may have refused it.
       if (view.state.doc === doc) to = seat
       else if (to === null) {

@@ -200,6 +200,91 @@ test('a row and a column go a step on with their notes', async ({ doc }) => {
   expect(await doc.text()).toContain('| Alpha | **bold** and `code` a\\|b | 1 day long |')
 })
 
+/** The same short words again and again, as tables have them. */
+const SAME = `| Name | Mail | Chat | Post |
+|---|---|---|---|
+| a | yes | yes | no |
+| b | no | yes | yes |
+| c | yes | no | yes |
+| d | yes | yes | yes |
+`
+/** Moves the row or the column of a cell by its handle: `to` is the cell whose far side it is let go at. */
+const move = async (doc, kind, [r, c], [toR, toC]) => {
+  await cell(doc, r, c).hover()
+  await doc.drawn()
+  const hold = await table(doc).locator(kind === 'row' ? '.md-rh' : '.md-ch').boundingBox()
+  const to = await cell(doc, toR, toC).boundingBox()
+  const back = kind === 'row' ? toR < r : toC < c
+  const end = kind === 'row' ? { x: hold.x + 5, y: to.y + (back ? 3 : to.height - 3) }
+    : { x: to.x + (back ? 3 : to.width - 3), y: hold.y + 5 }
+  await drag(doc, { x: hold.x + hold.width / 2, y: hold.y + hold.height / 2 }, end)
+}
+/** Which cells have marks, as `row,column`. */
+const where = (doc) => table(doc).locator('tr').evaluateAll((rows) => rows.flatMap((tr, r) =>
+  [...tr.cells].flatMap((td, c) => (td.querySelector('.al-note') ? [`${r},${c}`] : []))))
+const areAt = (doc, cells) => expect.poll(() => where(doc)).toEqual(cells)
+
+test('notes go any way along with a row, each on its own words, and back with an undo', async ({ doc }) => {
+  await doc.open(SAME)
+  const yes = (id, row, nth) => {
+    const at = SAME.split('\n').findIndex((l) => l.startsWith(`| ${row} `)) + 1
+    const column = [...SAME.split('\n')[at - 1].matchAll(/yes/g)][nth].index
+    return { id, number: id, line: at, column, endLine: at, endColumn: column + 3, quote: 'yes' }
+  }
+  await doc.notes([yes(1, 'a', 1), yes(2, 'b', 1), yes(3, 'd', 0)])
+  await areAt(doc, ['1,2', '2,3', '4,1'])
+  await move(doc, 'row', [1, 0], [3, 0])
+  expect(await doc.text()).toBe(SAME.replace(/(\| a .*\n)(\| b .*\n\| c .*\n)/, '$2$1'))
+  await areAt(doc, ['1,3', '3,2', '4,1'])
+  // What agentloft hears is where they are, so also a page that comes later has them there.
+  await expect.poll(() => moved(doc)).toEqual({ 1: '5:12 yes', 2: '3:17 yes', 3: '6:6 yes' })
+  await doc.press('Mod+z')
+  await areAt(doc, ['1,2', '2,3', '4,1'])
+  expect(await doc.text()).toBe(SAME)
+  await doc.press('Mod+Shift+z')
+  await areAt(doc, ['1,3', '3,2', '4,1'])
+  // Up again, and a step where both have one.
+  await move(doc, 'row', [3, 0], [1, 0])
+  await areAt(doc, ['1,2', '2,3', '4,1'])
+  await cell(doc, 1, 0).click()
+  await doc.press('Alt+ArrowDown')
+  await areAt(doc, ['1,3', '2,2', '4,1'])
+  await expect.poll(() => moved(doc)).toEqual({ 1: '4:12 yes', 2: '3:17 yes', 3: '6:6 yes' })
+})
+
+test('notes go along with a column, whichever rows they are in', async ({ doc }) => {
+  await doc.open(SAME)
+  const at = (id, line, column, quote) => ({ id, number: id, line, column, endLine: line, endColumn: column + quote.length, quote })
+  // Column 1 of one row and column 2 of another; then both in one row.
+  await doc.notes([at(1, 3, 6, 'yes'), at(2, 4, 11, 'yes'), at(3, 6, 6, 'yes'), at(4, 6, 12, 'yes'), at(5, 1, 9, 'Mail')])
+  await areAt(doc, ['0,1', '1,1', '2,2', '4,1', '4,2'])
+  await move(doc, 'column', [1, 1], [1, 2])
+  expect(await doc.text()).toContain('| Name | Chat | Mail | Post |')
+  await areAt(doc, ['0,2', '1,2', '2,1', '4,1', '4,2'])
+  await expect.poll(() => moved(doc)).toEqual({ 1: '3:12 yes', 2: '4:6 yes', 3: '6:12 yes', 4: '6:6 yes', 5: '1:16 Mail' })
+  await doc.press('Mod+z')
+  await areAt(doc, ['0,1', '1,1', '2,2', '4,1', '4,2'])
+  await move(doc, 'column', [1, 1], [1, 3])
+  await areAt(doc, ['0,3', '1,3', '2,1', '4,1', '4,3'])
+})
+
+test('a row or a column that is deleted has its notes again after an undo, on their own words', async ({ doc }) => {
+  await doc.open(SAME)
+  const note2 = { id: 7, number: 1, line: 3, column: 12, endLine: 3, endColumn: 15, quote: 'yes' }
+  await doc.notes([note2])
+  await areAt(doc, ['1,2'])
+  for (const [handle, item] of [['.md-rh', 'Delete the row'], ['.md-ch', 'Delete the column']]) {
+    await cell(doc, 1, 2).hover()
+    await doc.drawn()
+    await table(doc).locator(handle).click()
+    await doc.page.getByRole('menuitem', { name: item }).click()
+    await areAt(doc, [])
+    await doc.press('Mod+z')
+    await areAt(doc, ['1,2'])
+    expect(await doc.text()).toBe(SAME)
+  }
+})
+
 test('what is selected in a cell is what a note would be on', async ({ doc }) => {
   await doc.open(DOC)
   await doc.notes([])

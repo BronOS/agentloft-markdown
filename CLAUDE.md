@@ -25,7 +25,8 @@ in `docs/plans/`. It needs agentloft 0.12.0.
 - `view/links.js`: what an address means, `follow.js`: a click or a key opens it, `there.js`: which files on the screen are there,
   `pictures.js`: pictures, loaded and given back.
 - `view/notes.js`: where the person's notes for an agent are (the SDK's editor has them, and marks them in the text). The cells of a table
-  and a folded part show them themselves. `view/tables/picked.js`: what the mouse selects in a table that nobody types in, for a note on it.
+  and a folded part show them themselves. `carry.js` keeps them on their words when a row or a column moves. `view/tables/picked.js`: what
+  the mouse selects in a table that nobody types in, for a note on it.
 - `view/outline.js`: the outline, a menu of the headings. `menu.js` has the keys of a menu, and the small one beside a word.
 - `backend/main.ts`: nothing to do; a plugin must have one.
 - `test/*.test.mjs`: plain functions, in Node (`testkit/node.mjs` lets a module of `view/` that imports the SDK's editor run there, and
@@ -70,8 +71,9 @@ daemon built.
 - `view.file.openLink` is called right in the handler of the person's act, once an act. A link's title is its real address.
 - Reading changes nothing but a box that the person ticks: one named exception (`ticked`) in the guard of `modes.js`. A read-only file never
   changes.
-- What a note says never comes to this page, only where it is. A row or a column that changes places with its neighbour takes its note along;
-  on a longer way its text is written anew, and to agentloft the noted words are gone until an undo (`test/page/notes.mjs`).
+- What a note says never comes to this page, only where it is. A note goes along with its row or column any way, and back with an undo: the
+  SDK's editor would lose it or put it on the same words elsewhere, so `view/carry.js` puts it where its cell went. One over several cells
+  of a column that moves is left to the SDK, since its words are not beside each other any more (`test/page/notes.mjs`).
 - Plain JavaScript, its types checked from JSDoc. No build step, no dependency, no code of others, and no extensions by other plugins.
 - `/sdk/1/editor.js` is imported as a namespace, never by a name: a name that an older agentloft lacks stops the page before it can say
   so.

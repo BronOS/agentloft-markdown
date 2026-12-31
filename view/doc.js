@@ -4,6 +4,7 @@
 import { view } from '/sdk/1/view.js'
 // As a namespace: see `modes.js`.
 import * as sdk from '/sdk/1/editor.js'
+import { carrying } from './carry.js'
 import { mac } from './follow.js'
 import { outline } from './outline.js'
 import { begin, modes, next, other, showAs } from './modes.js'
@@ -53,7 +54,9 @@ function open() {
     for (const b of switches) b.setAttribute('aria-pressed', String(b.dataset.to === now.mode))
     heads.disabled = now.mode === 'source'
   }
-  const editor = sdk.createEditor(text, { file, lineNumbers: false, extensions: [modes(now.mode, file), belowPanels] })
+  const noted = carrying(file)
+  const extensions = [modes(now.mode, file), noted.plugin, belowPanels]
+  const editor = sdk.createEditor(text, { file: noted.file, lineNumbers: false, extensions })
 
   /** @param {Mode} mode */
   const show = (mode) => {

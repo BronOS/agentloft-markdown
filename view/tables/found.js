@@ -302,6 +302,11 @@ function lackOf(state, from, to, was, pipes) {
     },
   })
   const is = /** @type {Table | null} */ (now)
+  const next = end.to < doc.length ? doc.lineAt(end.to + 1) : null
+  // A `-`, a rule or `===` right below makes a heading of all of the table: it is the line below that has to go away from it.
+  if (is === null && next !== null && /^[\s>]*(?:-+|=+)[ \t]*$/.test(next.text)) {
+    return { from: next.from, insert: `${leadOf(next.text)}\n`, side: 1 }
+  }
   if (is === null || is.width !== was.width) return { from, insert: `${lead}\n`, side: -1 }
   for (let { to: at } = end; at < is.to;) {
     const line = doc.lineAt(at + 1)

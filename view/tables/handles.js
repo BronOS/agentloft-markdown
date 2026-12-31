@@ -4,7 +4,6 @@
 
 import { view as page } from '/sdk/1/view.js'
 import { icon, pop, unpop } from '../menu.js'
-import { noteMarks } from '../notes.js'
 import { cells } from './cells.js'
 import {
   addColumn, addRow, alignColumn, deleteColumn, deleteRow, deleteTable, fromSource, lineUp, moveColumn, moveRow,
@@ -230,11 +229,12 @@ export class Handles {
    * @param {(state: View['state'], table: Table) => Change[]} edit
    * @param {(table: Table, seat: At) => At | null} to `seat` is the cell that one is in now; null when there is no table after it
    * @param {string} event
-   * @param {{ kind?: Kind, same?: boolean }} [how] `kind`: what is changed, and the caret's own cell counts when it is in it; `same`: it is
-   *   the same cell at another place, and the caret stays in its words
+   * @param {{ kind?: Kind, same?: boolean, goes?: { from: number, to: number } }} [how] `kind`: what is changed, and the caret's own cell
+   *   counts when it is in it; `same`: it is the same cell at another place, and the caret stays in its words; `goes`: the row or
+   *   the column that goes to another place, or away when that is the same one, and the notes on it with it
    * @returns {boolean} whether there was something to change
    */
-  act(edit, to, event, { kind, same = false } = {}) {
+  act(edit, to, event, { kind, same = false, goes: order } = {}) {
     const { view, at } = this
     const found = this.found()
     if (found === null || !canType(view.state)) return false
@@ -244,26 +244,20 @@ export class Handles {
     const mine = place !== null && place.found === found && (kind === undefined || (kind === 'row' ? place.r === at.r : place.c === at.c))
     const seat = mine ? { r: place.r, c: place.c } : at
     const goes = to(table, seat)
-    view.plugin(cells)?.edit(found, changes, seat, goes, event, same)
+    const move = kind && order && { kind, ...order, head: table.from, lines: table.rows.length + 1 }
+    view.plugin(cells)?.edit(found, changes, seat, goes, event, same, move)
     if (goes !== null) this.go(goes)
     return changes.length > 0
   }
 
   /** A row or a column goes to another place. @param {Kind} kind @param {number} from @param {number} to */
   move(kind, from, to) {
-    const step = Math.abs(from - to) === 1
-    // Of two that change places one is written anew, and a note on it would lose its words: the one that has none.
-    const pair = (/** @type {View['state']} */ state, /** @type {Table} */ { rows }) => {
-      const has = (/** @type {number} */ n) => (kind === 'row' ? rows[n]?.cells ?? [] : rows.flatMap((row) => row.cells[n] ?? []))
-        .some((c) => noteMarks(state, c.from, c.to).length > 0)
-      return step && has(from) && !has(to) ? /** @type {const} */ ([to, from]) : /** @type {const} */ ([from, to])
-    }
-    if (kind === 'column') {
-      this.act((s, t) => moveColumn(t, ...pair(s, t)), (_, { r }) => ({ r, c: to }), 'move.table', { kind, same: true })
-    } else {
+    const how = { kind, same: true, goes: { from, to } }
+    if (kind === 'column') this.act((_, t) => moveColumn(t, from, to), (_, { r }) => ({ r, c: to }), 'move.table', how)
+    else {
       // One step is what the editor knows as a move of lines: each keeps its own end in a file that mixes them.
-      const event = step ? 'move.line' : 'move.table'
-      this.act((s, t) => moveRow(s, t, ...pair(s, t)), (_, { c }) => ({ r: to, c }), event, { kind, same: true })
+      const event = Math.abs(from - to) === 1 ? 'move.line' : 'move.table'
+      this.act((s, t) => moveRow(s, t, from, to), (_, { c }) => ({ r: to, c }), event, how)
     }
   }
 
@@ -316,7 +310,7 @@ export class Handles {
         words: 'Delete the column',
         off: width === 1,
         press: () => void this.act((_, t) => deleteColumn(t, c), (t, { r }) => ({ r, c: Math.min(c, t.width - 2) }), 'delete.table',
-          { kind: 'column' }),
+          { kind: 'column', goes: { from: c, to: c } }),
       },
     ]
   }
@@ -337,7 +331,7 @@ export class Handles {
         off: head,
         // To the row that comes in its place.
         press: () => void this.act((s, t) => deleteRow(s, t, r), (_, seat) => ({ r: Math.min(r, last - 1), c: seat.c }), 'delete.table',
-          { kind: 'row' }),
+          { kind: 'row', goes: { from: r, to: r } }),
       },
       { icon: 'trash', words: 'Delete the table', press: () => void this.act(deleteTable, () => null, 'delete.table') },
     ]
