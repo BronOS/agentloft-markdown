@@ -284,6 +284,123 @@ test('lists: Enter goes on, Enter on an empty item ends it, Tab goes in and out'
   await is(doc, '- [ ] one\n- [ ] two\n')
 })
 
+test('`- ` in an empty numbered item makes a bullet below the one before it, and an undo gives back what was typed', async ({ doc }) => {
+  for (const sign of ['-', '*', '+']) {
+    await doc.open('')
+    await doc.at('')
+    await doc.type('1. one')
+    await doc.press('Enter')
+    await doc.type(`${sign} `)
+    await is(doc, `1. one\n   ${sign} `)
+    await doc.press('Mod+z')
+    await is(doc, `1. one\n2. ${sign} `)
+    expect(await doc.caret()).toBe(12)
+    await doc.press('Mod+Shift+z')
+    await doc.type('a')
+    await doc.press('Enter')
+    await doc.type('b')
+    // Out again, with the next number.
+    await doc.press('Enter', 'Enter')
+    await is(doc, `1. one\n   ${sign} a\n   ${sign} b\n2. `)
+    await doc.type('two')
+    await is(doc, `1. one\n   ${sign} a\n   ${sign} b\n2. two`)
+  }
+  // Also at once, before it has any words.
+  await doc.open('')
+  await doc.at('')
+  await doc.type('1. one')
+  await doc.press('Enter')
+  await doc.type('- ')
+  await doc.press('Enter')
+  await is(doc, '1. one\n2. ')
+})
+
+test('a bullet that is typed below a number with too few spaces goes to its place, in a step of its own', async ({ doc }) => {
+  await doc.open('1. one\n\n')
+  await doc.at('one', { after: true })
+  await doc.press('ArrowDown')
+  await doc.type('  - ')
+  await is(doc, '1. one\n   - \n')
+  await doc.press('Mod+z')
+  await is(doc, '1. one\n  - \n')
+  await doc.press('Mod+Shift+z')
+  await doc.type('a')
+  await is(doc, '1. one\n   - a\n')
+  // Below a bullet of it too; the spaces of the line above come from Enter.
+  await doc.press('Enter', 'Backspace')
+  await doc.type(' * ')
+  await is(doc, '1. one\n   - a\n   * \n')
+  // In Source all is as it is typed.
+  await doc.open('1. one\n2. ')
+  await doc.mode('Source')
+  await doc.at('2. ', { after: true })
+  await doc.type('- a')
+  await is(doc, '1. one\n2. - a')
+})
+
+const SHORT = '1. test item 1\n  - a\n  - b\n2. test item 2\n  - x\n3. [ ] test 3\n  - c\n'
+
+test('a list that begins with another number below a bullet is drawn, goes on and is ticked like any other', async ({ doc, page }) => {
+  await doc.open(SHORT)
+  for (const mode of ['Reading', 'Live']) {
+    await doc.mode(mode)
+    await expect(doc.body.locator('.md-item.md-seen'), mode).toHaveText(['1. ', '2. '])
+    await expect(doc.body.locator('.md-dot'), mode).toHaveCount(4)
+    // The words of the numbers stand below each other, and so do those of the bullets.
+    const left = await doc.body.locator('.cm-line').evaluateAll((all) => all.slice(0, 7).map((e) => getComputedStyle(e).paddingInlineStart))
+    expect(new Set(left).size, mode).toBe(1)
+    expect(await doc.text()).toBe(SHORT)
+  }
+  await page.getByRole('checkbox').click()
+  await is(doc, SHORT.replace('[ ]', '[x]'))
+  await doc.press('Mod+z')
+  await doc.at('item 2', { after: true })
+  await doc.press('Enter')
+  await is(doc, SHORT.replace('item 2\n', 'item 2\n3. \n'))
+  await doc.type('more')
+  await doc.press('Tab')
+  await is(doc, SHORT.replace('item 2\n', 'item 2\n   1. more\n'))
+  await doc.press('Shift+Tab')
+  await is(doc, SHORT.replace('item 2\n', 'item 2\n3. more\n'))
+})
+
+test('Backspace on an empty bullet leaves an empty line, and the hint never lies under the caret', async ({ doc, page }) => {
+  const hint = page.locator('.md-hint')
+  /** From the caret to the first letter of the hint, in pixels. */
+  const room = () => page.evaluate(async () => {
+    const view = await globalThis.stand.view()
+    const line = document.querySelector('.md-hint')
+    const { font, content, insetInlineStart } = getComputedStyle(line, '::after')
+    // The words that a pseudo-element has are nowhere on the page: the same spaces in an element of the same letters are as wide.
+    const same = document.createElement('span')
+    same.style.cssText = `position: absolute; white-space: pre; font: ${font}`
+    same.textContent = /^"(\u00a0*)/.exec(content)[1]
+    document.body.append(same)
+    const at = line.getBoundingClientRect().left + parseFloat(insetInlineStart) + same.getBoundingClientRect().width
+    same.remove()
+    return at - view.coordsAtPos(view.state.selection.main.head).left
+  })
+  await doc.open('1. one\n   - a\n   - c')
+  await doc.at('- c', { after: true })
+  await doc.press('Enter')
+  await is(doc, '1. one\n   - a\n   - c\n   - ')
+  await doc.press('Backspace')
+  await is(doc, '1. one\n   - a\n   - c\n')
+  await expect(hint).toHaveCount(1)
+  expect(await room()).toBe(0)
+  await doc.press('Mod+z')
+  await is(doc, '1. one\n   - a\n   - c\n   - ')
+  for (const spaces of [' ', '   ', '     ', '\t', ' '.repeat(30)]) {
+    await doc.open(`one\n\n${spaces}`)
+    await doc.at(`\n${spaces}`, { after: true })
+    // The caret is after the spaces: the last text is them.
+    await expect(hint, JSON.stringify(spaces)).toHaveCount(1)
+    const far = await room()
+    expect(far, JSON.stringify(spaces)).toBeGreaterThanOrEqual(0)
+    expect(far, JSON.stringify(spaces)).toBeLessThan(20)
+  }
+})
+
 // ── Looks ──
 
 test('a list that is indented by four spaces goes in and out and ends like any other', async ({ doc }) => {

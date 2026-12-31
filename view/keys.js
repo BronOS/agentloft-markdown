@@ -4,7 +4,7 @@
 
 import * as sdk from '/sdk/1/editor.js'
 import { press, wrap } from './format.js'
-import { endItem, endQuote, moveItems, plainHeading } from './lists.js'
+import { dropMark, endItem, endQuote, moveItems, plainHeading, putBelow } from './lists.js'
 import { isAway } from './live/headings.js'
 import { propertiesEnd, readLine } from './live/lines.js'
 import { parsedTo, tableAt, tableFromHeader } from './tables/edits.js'
@@ -88,6 +88,17 @@ const inList = (change, userEvent = 'input.list') => (view) => {
   return true
 }
 
+/** `- ` that is typed below a numbered item goes to its place there, in a step of its own: one undo gives back what was typed. */
+const belowNumber = EditorView.inputHandler.of((view, from, to, text, insert) => {
+  const { state } = view
+  if (text !== ' ' || from !== to || view.composing || !canType(state) || state.selection.ranges.length > 1) return false
+  const line = state.doc.lineAt(from)
+  if (!/^[ \t>]*(?:\d{1,9}[.)][ \t]+)?[-+*]$/.test(line.text.slice(0, from - line.from))) return false
+  view.dispatch(insert())
+  inList(putBelow)(view)
+  return true
+})
+
 /** How far a hand moves in a click, in pixels. */
 const STILL = 4
 
@@ -152,11 +163,12 @@ export const looks = Prec.highest(keymap.of(formatKeys(ofText)))
 /** In the text, only in Live. */
 export const writing = [
   wraps(ofText),
+  belowNumber,
   below,
   made,
   Prec.highest(keymap.of([
     { key: 'Enter', run: (view) => makeTable(view) || inList(endItem)(view) || inList(endQuote)(view) },
-    { key: 'Backspace', run: inList(plainHeading, 'delete.heading') },
+    { key: 'Backspace', run: (view) => inList(plainHeading, 'delete.heading')(view) || inList(dropMark, 'delete.list')(view) },
     { key: 'Tab', run: inList((s) => moveItems(s, false)), shift: inList((s) => moveItems(s, true)) },
   ])),
 ]

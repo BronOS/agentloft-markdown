@@ -10,6 +10,9 @@ in `docs/plans/completed/`. It needs agentloft 0.12.0.
 - `view/`: the page, all of the plugin. `doc.html`, `doc.css` and `doc.js` put it together: the SDK's editor with our extensions.
   `modes.js` has the modes: one compartment with the extensions of each. What draws asks whether the text can be typed in
   (`editable`, `readOnly`), and not for the mode. How a mode looks is in `doc.css`, by `data-mode` on the editor.
+- `view/standard.js`: the one thing that the SDK's parser reads another way than CommonMark: a list that begins right below another's words
+  with a number other than 1 (`test/standard.test.mjs`, whose answers are GitHub's). The standard alone says what is drawn: bullets with
+  too few spaces below a number are a list of their own.
 - `view/held.js`: a place that is kept while the document changes, for the outline, a link's menu and folded parts. `near.js` is the same
   for a picture that is being saved, with a place near by when its own is gone.
 - `view/live/`: what is drawn in Live and Reading. `draw.js` is the editor's plugin: what is on the screen, where marks show, the mouse
@@ -32,7 +35,8 @@ in `docs/plans/completed/`. It needs agentloft 0.12.0.
   and a folded part show them themselves. `carry.js` keeps them on their words when a row or a column moves. `view/tables/picked.js`: what
   the mouse selects in a table that nobody types in, for a note on it.
 - `view/format.js`: bold, italic, struck, code and links on what is selected, as plain functions, and `press`, which does it in an editor
-  (`bar.js`: the bar, `keys.js`: the keys, both for the text and for cells). `lists.js`: items in and out, and where a list ends.
+  (`bar.js`: the bar, `keys.js`: the keys, both for the text and for cells). `lists.js`: items in and out, where a list ends, and
+  where a bullet goes that is typed below a number.
   `insert.js`: the menu of `/`.
 - `view/pairs.js`: brackets, quotes and backticks that close by themselves, and the fence below three backticks, over CodeMirror's
   `closeBrackets` (`test/page/pairs.mjs`).

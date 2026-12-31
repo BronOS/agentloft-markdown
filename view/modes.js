@@ -18,6 +18,7 @@ import { pasting } from './paste.js'
 import { pictures } from './pictures.js'
 import { savedPictures } from './saving.js'
 import { sourceLooks } from './source.js'
+import { standardLists } from './standard.js'
 import { cells, spotOf } from './tables/cells.js'
 import { known, theFile } from './there.js'
 
@@ -70,8 +71,8 @@ const locked = ViewPlugin.define((view) => {
 
 /** The modes as an extension of the editor. @param {Mode} mode the first one @param {import('/sdk/1/view.js').OpenFile} file */
 export const modes = (mode, file) => [
-  EditorView.lineWrapping, theFile.of(file), locked, placing, brackets, notes, folded, refs, known, pictures, pasting, savedPictures,
-  lastFormat, looks, textPairs, ticks.of(!file.readOnly), box.of(only(mode)),
+  EditorView.lineWrapping, standardLists, theFile.of(file), locked, placing, brackets, notes, folded, refs, known, pictures, pasting,
+  savedPictures, lastFormat, looks, textPairs, ticks.of(!file.readOnly), box.of(only(mode)),
 ]
 
 /**

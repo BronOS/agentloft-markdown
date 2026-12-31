@@ -24,9 +24,13 @@ const MOST = 60_000
 /** The state of an editor with a Markdown text, parsed to its end however busy the computer is. @param {string} doc */
 export async function stateOf(doc, extensions = []) {
   const sdk = await import('/sdk/1/editor.js')
-  const language = readdirSync(join(SDK, 'editor')).find((f) => /^markdown-\w+\.js$/.test(f))
-  const { markdown } = await import(`/sdk/1/editor/${language}`)
-  const state = sdk.state.EditorState.create({ doc, extensions: [extensions, markdown([])] })
+  const file = readdirSync(join(SDK, 'editor')).find((f) => /^markdown-\w+\.js$/.test(f))
+  const { markdown } = await import(`/sdk/1/editor/${file}`)
+  // As the page has it.
+  const { standard } = await import('../view/standard.js')
+  const support = markdown([])
+  const language = sdk.language.language.of(standard(support.language))
+  const state = sdk.state.EditorState.create({ doc, extensions: [extensions, language, support] })
   const end = performance.now() + MOST
   while (sdk.language.ensureSyntaxTree(state, doc.length, 1000) === null) {
     if (performance.now() > end) throw new Error(`the parser did not come to the end of a text of ${doc.length} characters`)

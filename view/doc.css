@@ -84,6 +84,7 @@ html, body { height: 100%; }
     inset-inline: calc(var(--before) + var(--in, 0px)) calc(var(--after) + var(--out, 0px));
     font-size: 13px; text-overflow: ellipsis; white-space: nowrap; pointer-events: none;
   }
+  &.md-hint[data-spaces]::after { content: attr(data-spaces) 'Type / to add a table, a list, a picture…'; }
 
   &.md-heading { font-size: var(--size); font-weight: 680; line-height: 1.3; letter-spacing: -.01em; text-wrap: pretty; }
   &.md-h1 { --over: 4px; --under: 6px; --size: 27px; }

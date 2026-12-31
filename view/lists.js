@@ -16,6 +16,8 @@ const { countColumn } = sdk.state
 const MARK = /^([-+*]|\d{1,9}[.)])([ \t]*)/
 /** What quotes put before a line. */
 const QUOTES = /^(?:[ \t]*>[ \t]?)*/
+/** An item without words, with or without a box, and what stands before its mark. */
+const EMPTY = /^([ \t>]*)(?:[-+*]|\d{1,9}[.)])[ \t]+(?:\[[ xX]\][ \t]*)?$/
 /** How long a key may wait for the parser, in milliseconds. */
 const PARSE_MS = 200
 
@@ -90,6 +92,9 @@ function listIn(item) {
 /** The items of a list, in their order. @param {Node | null} list */
 const itemsOf = (list) => (isList(list) ? /** @type {Node} */ (list).getChildren('ListItem') : [])
 
+/** Whether an item is in another one. @param {Node | null} item */
+const isInner = (item) => item?.parent?.parent?.name === 'ListItem'
+
 /** @typedef {ReturnType<typeof read>} Read */
 /** Lists that say `1.` for each item are meant so. @param {readonly Read[]} items */
 const isOnes = ([one, two]) => one !== undefined && two !== undefined && one.number >= 0 && one.number === two.number
@@ -131,6 +136,15 @@ function whole(state, item, is, column, mark = is.mark, least = is.words) {
   return [...shift(state, is.line, quotes, column - is.column, 0), ...under(state, item, is.line.number + 1, by, quotes, least)]
 }
 
+/** The column of the marks in an item: of those that are there, else that of its words. @param {State} state @param {Node} item */
+function columnIn(state, item) {
+  const { words, lead } = read(state, item)
+  const [first] = itemsOf(listIn(item))
+  if (first !== undefined) return read(state, first).column
+  // As deep as a tab goes, in a file that is indented with them.
+  return !lead.includes('>') && state.facet(indentUnit) === '\t' ? Math.ceil(words / 4) * 4 : words
+}
+
 /**
  * Items beside each other go a level in, below the one before them, or out, behind the one that they are in. They become items of the list
  * that they come to. Null when they cannot.
@@ -144,9 +158,7 @@ function moveAll(state, items, out) {
   if (/[^\s>]/.test(is.lead + next.lead)) return null
   const there = itemsOf(out ? holds.parent : listIn(holds)).map((x) => read(state, x))
   const like = out ? next : there.at(-1)
-  let column = out ? next.column : there[0]?.column ?? next.words
-  // As deep as a tab goes, in a file that is indented with them.
-  if (!out && like === undefined && !is.lead.includes('>') && state.facet(indentUnit) === '\t') column = Math.ceil(column / 4) * 4
+  const column = out ? next.column : columnIn(state, holds)
   const siblings = itemsOf(first.parent)
   const ones = isOnes(there.length > 1 ? there : siblings.slice(0, 2).map((x) => read(state, x)))
   const { mark, number } = like ?? is
@@ -267,7 +279,7 @@ export function moveItems(state, out) {
       last = item
     }
   }
-  if (!found) return null
+  if (!found) return worded(state, (then) => moveItems(then, out))
   let [now, all] = [state, state.changes([])]
   for (let run of runs) {
     // The first item of a list has none to go into.
@@ -291,6 +303,101 @@ export function moveItems(state, out) {
 }
 
 /**
+ * Right below words a mark without any of its own is none yet, though it is meant as one: what is done to it is done as if it had a word.
+ * Null when the caret is at no such mark in an item.
+ * @param {State} state @param {(then: State) => Done | null} run @returns {Done | null}
+ */
+function worded(state, run) {
+  const { main, ranges } = state.selection
+  const line = state.doc.lineAt(main.head)
+  if (!main.empty || ranges.length > 1 || !EMPTY.test(line.text)) return null
+  const word = state.changes({ from: line.to, insert: 'x' })
+  const then = state.update({ changes: word, filter: false }).state
+  const done = isInner(itemOn(then, line.number)) ? run(then) : null
+  if (done === null) return null
+  if (done.changes.empty) return { changes: state.changes([]), selection: state.selection }
+  const all = word.compose(done.changes)
+  const to = done.changes.mapPos(line.to + 1, -1)
+  const away = sdk.state.ChangeSet.of({ from: to - 1, to }, all.newLength)
+  return { changes: all.compose(away), selection: done.selection.map(away) }
+}
+
+/** The numbers after an item that is no more in their list, as far as they followed on its own. @param {State} state @param {Node} item */
+function closeUp(state, item) {
+  /** @type {Change[]} */
+  const out = []
+  let last = read(state, item).number
+  for (let node = item.nextSibling; node !== null; node = node.nextSibling) {
+    if (node.name !== 'ListItem') continue
+    const it = read(state, node)
+    if (it.number !== last + 1) break
+    const text = `${last}${it.mark.at(-1)}`
+    out.push({ from: it.from, to: it.from + it.mark.length, insert: text })
+    if (text.length < it.mark.length || it.gap.includes('\t')) out.push(...whole(state, node, it, it.column, text))
+    last = it.number
+  }
+  return out
+}
+
+/**
+ * After `- ` was typed: in a numbered item without words it is one below the item before that. And right below a numbered item, on a line
+ * with some spaces but too few for it, it goes to where it is in that item. Null when it stays as it was typed.
+ * @param {State} state @returns {Done | null}
+ */
+export function putBelow(state) {
+  const { doc, selection: { main } } = state
+  const line = doc.lineAt(main.head)
+  const [, lead, number] = /^([ \t>]*)(\d{1,9}[.)][ \t]+)?[-+*][ \t]$/.exec(line.text.slice(0, main.head - line.from)) ?? []
+  if (lead === undefined || line.number === 1) return null
+  const item = itemOn(state, line.number)
+  const quotes = lead.split('>').length - 1
+  /** @type {Change[]} */
+  let what = []
+  if (number !== undefined) {
+    const holds = item?.parent?.parent ?? null
+    const above = holds?.name === 'ListItem' ? before(holds) : null
+    if (holds === null || above === null || /\S/.test(line.text.slice(main.head - line.from))) return null
+    const from = line.from + lead.length
+    const [is, column] = [read(state, holds).column, columnIn(state, above)]
+    what = [...shift(state, line, quotes, column - is, 0), { from, to: from + number.length, insert: '' }, ...closeUp(state, holds)]
+  } else {
+    // Others beside it stand where they stand, and it is one of them.
+    if (item !== null && (before(item) !== null || item.parent?.lastChild?.from !== item.from)) return null
+    const column = countColumn(line.text, 4, lead.length)
+    let node = /** @type {Node | null} */ (treeOf(state, line.to).resolveInner(doc.line(line.number - 1).to, -1))
+    // Words and marks alone may be more words of the item above: not code.
+    if (item === null && treeOf(state, line.to).resolveInner(line.from + lead.length, 1).name !== 'Paragraph') return null
+    for (; node !== null; node = node.parent) {
+      if (node.name !== 'ListItem' || node.parent?.name !== 'OrderedList') continue
+      const above = read(state, node)
+      if (column <= above.column || column >= above.words) continue
+      const by = columnIn(state, node) - column
+      what = item === null ? shift(state, line, quotes, by, 0) : whole(state, item, read(state, item), column + by)
+      break
+    }
+  }
+  if (what.length === 0) return null
+  const changes = state.changes(what)
+  return { changes, selection: sdk.state.EditorSelection.single(changes.mapPos(main.head, 1)) }
+}
+
+/**
+ * Backspace after the mark of an item without words takes the mark and the room before it: one is at the start of an empty line. Null when
+ * the caret is elsewhere.
+ * @param {State} state @returns {Done | null}
+ */
+export function dropMark(state) {
+  const { main, ranges } = state.selection
+  const line = state.doc.lineAt(main.head)
+  const lead = EMPTY.exec(line.text)?.[1]
+  if (!main.empty || ranges.length > 1 || main.head !== line.to || lead === undefined) return null
+  const from = line.from + /** @type {RegExpExecArray} */ (QUOTES.exec(lead))[0].length
+  const selection = sdk.state.EditorSelection.single(from)
+  const drop = (/** @type {State} */ of) => ({ changes: of.changes({ from, to: line.to }), selection })
+  return itemOn(state, line.number) === null ? worded(state, drop) : drop(state)
+}
+
+/**
  * Enter on an item without words: it goes a level out, and from the outermost one the list ends. An empty line comes before the next words,
  * or they would be the last item's. Null when the caret is at no such item.
  * @param {State} state @returns {Done | null}
@@ -301,15 +408,17 @@ export function endItem(state) {
   const { doc } = state
   const line = doc.lineAt(main.head)
   const item = itemOn(state, line.number)
-  if (item === null) return null
+  if (item === null) return worded(state, (then) => moveItems(then, true))
   const { lead, from } = read(state, item)
   if (main.head < from + 1 || !/^(?:[-+*]|\d{1,9}[.)])[ \t]*(?:\[[ xX]\][ \t]*)?$/.test(line.text.slice(from - line.from))) return null
   // With something in it, or beside its own parent's mark, it is not empty.
   if (/\S/.test(doc.sliceString(line.to, item.to)) || /[^\s>]/.test(lead)) return null
-  if (item.parent?.parent?.name === 'ListItem') return moveItems(state, true)
+  if (isInner(item)) return moveItems(state, true)
   const quotes = /** @type {RegExpExecArray} */ (QUOTES.exec(lead))[0]
   const above = line.number > 1 ? doc.line(line.number - 1).text : ''
-  const close = before(item) !== null && /[^\s>]/.test(above)
+  // Another list may end right above.
+  const beside = before(item) !== null || isList(item.parent?.prevSibling ?? null)
+  const close = beside && /[^\s>]/.test(above)
   const changes = state.changes({ from: line.from, to: line.to, insert: close ? `${quotes.trimEnd()}\n${quotes}` : quotes })
   return { changes, selection: sdk.state.EditorSelection.single(changes.mapPos(line.to, 1)) }
 }

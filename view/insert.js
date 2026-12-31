@@ -8,7 +8,7 @@ import { propertiesEnd, readLine } from './live/lines.js'
 import { parsedTo, tableAt } from './tables/edits.js'
 import { canType } from './tables/found.js'
 
-const { Prec, StateEffect } = sdk.state
+const { countColumn, Prec, StateEffect } = sdk.state
 const { Decoration, EditorView, ViewPlugin, keymap } = sdk.view
 const { isolateHistory } = sdk.commands
 
@@ -262,8 +262,17 @@ class Insert {
 
 const insert = ViewPlugin.fromClass(Insert)
 
-/** An empty line that has the caret says what one can do there. It lies over the line, and nothing moves. */
-const HINT = Decoration.line({ class: 'md-hint' })
+/** The size of the text's letters by that of the hint's (`doc.css`), and a bit. */
+const SMALLER = 1.2
+/**
+ * An empty line that has the caret says what one can do there. It lies over the line, and nothing moves. Where the line has spaces it
+ * begins behind them, or the caret would stand in it: it has as many of its own, and more, since its letters are smaller.
+ * @param {number} spaces
+ */
+const hintOf = (spaces) => {
+  const wide = Math.ceil(spaces * SMALLER)
+  return Decoration.line({ class: 'md-hint', ...(wide > 0 ? { attributes: { 'data-spaces': '\u00a0'.repeat(wide) } } : {}) })
+}
 const hint = ViewPlugin.fromClass(class {
   /** @param {View} view */
   constructor(view) {
@@ -282,7 +291,7 @@ const hint = ViewPlugin.fromClass(class {
     const empty = hasFocus && !composing && main.empty && ranges.length === 1 && /^[ \t>]*$/.test(line.text) && canType(state)
     // Not in the properties, nor in code, where a `/` is only that.
     const here = empty && line.from >= propertiesEnd(state) && readLine(state, line).kind === 'blank'
-    return here ? Decoration.set(HINT.range(line.from)) : Decoration.none
+    return here ? Decoration.set(hintOf(countColumn(line.text, state.tabSize)).range(line.from)) : Decoration.none
   }
 }, { decorations: (p) => p.decorations })
 

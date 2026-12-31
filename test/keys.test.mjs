@@ -6,7 +6,7 @@ import * as sdk from '/sdk/1/editor.js'
 import { stateOf } from '../testkit/node.mjs'
 import { lastFormat, looksOf, press, wrap } from '../view/format.js'
 import { adding, named, THINGS } from '../view/insert.js'
-import { endItem, endQuote, moveItems, plainHeading } from '../view/lists.js'
+import { dropMark, endItem, endQuote, moveItems, plainHeading, putBelow } from '../view/lists.js'
 import { parsedTo } from '../view/tables/edits.js'
 import { isRule } from '../view/tables/made.js'
 
@@ -361,6 +361,76 @@ test('a list that is indented by more than its marks need', async () => {
     ['- a\n    - ^', '- a\n- ^'],
     ['  - a\n  - ^', '  - a\n\n^'],
     ['1. a\n    1. ^', '1. a\n2. ^'],
+  ])
+})
+
+test('`- ` below a numbered item goes to its place there', async () => {
+  await list(putBelow, [
+    ['1. one\n2. - ^', '1. one\n   - ^'],
+    ['1. one\n2. * ^', '1. one\n   * ^'],
+    ['10. one\n11. + ^', '10. one\n    + ^'],
+    ['> 1. one\n> 2. - ^', '> 1. one\n>    - ^'],
+    ['- top\n  1. one\n  2. - ^', '- top\n  1. one\n     - ^'],
+    // Below the ones that are there.
+    ['1. one\n   - a\n2. - ^', '1. one\n   - a\n   - ^'],
+    ['1. one\n     - a\n2. - ^', '1. one\n     - a\n     - ^'],
+    // Those that were its own come after it.
+    ['1. one\n2. - ^\n   - a', '1. one\n   - ^\n   - a'],
+    ['1. one\n2. - ^\n3. three\n4. four\n9. nine', '1. one\n   - ^\n2. three\n3. four\n9. nine'],
+    ['8. a\n9. - ^\n10. b\n    - in b', '8. a\n   - ^\n9. b\n   - in b'],
+    // By hand, with too few spaces.
+    ['1. one\n  - ^', '1. one\n   - ^'],
+    ['1. one\n - ^', '1. one\n   - ^'],
+    ['1. one\n  - ^words', '1. one\n   - ^words'],
+    ['1. one\n   - a\n  - ^', '1. one\n   - a\n   - ^'],
+    ['1. one\n   - a\n     - b\n * ^', '1. one\n   - a\n     - b\n   * ^'],
+    ['1. one\n  - ^\n2. two', '1. one\n   - ^\n2. two'],
+    ['100. one\n    - ^', '100. one\n     - ^'],
+    ['> 1. one\n>   - ^', '> 1. one\n>    - ^'],
+    ['- top\n  1. one\n    - ^', '- top\n  1. one\n     - ^'],
+    // It stays: there is none before it, it has words, it is where it should be, or beside others.
+    ['1. - ^', null],
+    ['1. one\n2. - ^words', null],
+    ['1. one\n- ^', null],
+    ['1. one\n   - ^', null],
+    ['1. one\n\n  - ^', null],
+    ['- one\n - ^', null],
+    ['1. one\n  - a\n  - ^', null],
+    ['1. one\n  - ^\n  - a', null],
+    ['words\n  - ^', null],
+    ['1. one\n```\n  - ^\n```', null],
+  ])
+})
+
+test('a mark right below words, which is no item before it has some, goes in and out like one', async () => {
+  await list(endItem, [
+    ['1. one\n   - ^', '1. one\n2. ^'],
+    ['1. one\n   - ^\n2. two', '1. one\n2. ^\n3. two'],
+    ['> 1. one\n>    - ^', '> 1. one\n> 2. ^'],
+    ['words\n- ^', null],
+  ])
+  await list(OUT, [['1. one\n   - ^', '1. one\n2. ^']])
+  await list(INTO, [['1. one\n   - ^', '1. one\n   - ^'], ['words\n- ^', null]])
+})
+
+test('a list that begins with another number than 1 is one like any other', async () => {
+  await list(endItem, [['  - b\n2. ^', '  - b\n\n^'], ['  - b\n2. two\n3. ^', '  - b\n2. two\n\n^']])
+  await list(INTO, [['- b\n2. two\n3. t^hree\n4. four', '- b\n2. two\n   1. t^hree\n3. four'], ['- b\n2. t^wo', '- b\n2. t^wo']])
+})
+
+test('Backspace takes the mark of an empty item with the room before it', async () => {
+  await list(dropMark, [
+    ['1. one\n   - a\n   - ^', '1. one\n   - a\n^'],
+    ['1. one\n   - ^', '1. one\n^'],
+    ['- a\n  - [ ] ^\n- b', '- a\n^\n- b'],
+    ['- ^', '^'],
+    ['1. a\n2. ^', '1. a\n^'],
+    ['> - a\n>   - ^', '> - a\n> ^'],
+    ['- ^a', null],
+    ['- a^', null],
+    ['-^ ', null],
+    ['- - ^', null],
+    ['```\n  - ^\n```', null],
   ])
 })
 
