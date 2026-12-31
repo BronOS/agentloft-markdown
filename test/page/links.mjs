@@ -202,6 +202,26 @@ test('the link by an id is changed where its address stands', async ({ doc, page
   expect(await doc.text()).toBe(TEXT.replace('[far]: no.md', '[far]: no.mdx'))
 })
 
+test('the link that is changed is the one that was clicked, also when the file changed meanwhile; one that is gone is not', async ({ doc, page }) => {
+  const text = 'One [a](no.md) and [b](no.md)\n\nand [c][id]\n\n[id]: none.md\n'
+  const change = async (name, disk) => {
+    await doc.open(text)
+    await doc.at('One')
+    await expect(link(doc, name)).toHaveClass(/md-gone/)
+    await link(doc, name).click()
+    await doc.disk(disk)
+    await page.getByRole('menuitem', { name: 'Change the link' }).click()
+    await expect(doc.body).toBeFocused()
+    return doc.caret()
+  }
+  const above = `# New\n\n${text}`
+  expect(await change('b', above)).toBe(above.indexOf('no.md) and [b]') + 'no.md) and [b](no.md'.length)
+  expect(await change('c', above)).toBe(above.indexOf('none.md') + 7)
+  for (const [name, disk] of [['a', text.replace('[a](no.md) and ', '')], ['a', text.replace('(no.md)', '')], ['c', text.replace('[id]: none.md\n', '')]]) {
+    expect(await change(name, disk), disk).toBe(0)
+  }
+})
+
 test('a file that is gone when one clicks looks so from then on; a no and too many questions say nothing', async ({ doc, page }) => {
   await open(doc)
   await page.evaluate(() => globalThis.stand.there([]))

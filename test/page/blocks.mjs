@@ -616,3 +616,41 @@ test('the outline goes into a folded part, and stands still for Reading; Source 
   await page.keyboard.press('Escape')
   await expect(menu(doc)).toBeHidden()
 })
+
+test('the outline goes to its heading also when the file changed while it was open, and nowhere when that is gone', async ({ doc, page }) => {
+  const text = '# One\n\none\n\n## Notes\n\nfirst\n\n## Notes\n\nsecond\n'
+  const pick = async (n, disk) => {
+    await doc.open(text)
+    await opener(doc).click()
+    await doc.disk(disk)
+    await menu(doc).getByRole('menuitem').nth(n).click()
+    await expect(menu(doc)).toBeHidden()
+    return doc.caret()
+  }
+  const above = `# New\n\nnew words\n\n${text}`
+  expect(await pick(2, above)).toBe(above.lastIndexOf('Notes'))
+  const without = text.replace('## Notes\n\nfirst\n\n', '')
+  expect(await pick(2, without)).toBe(without.indexOf('Notes'))
+  // The first of the two is gone, and the other one is not it.
+  expect(await pick(1, without)).toBe(0)
+  expect(await pick(0, 'nothing\n')).toBe(0)
+  await expect(page.locator('.md-heading')).toHaveCount(0)
+})
+
+test('a part that is gone is folded no longer, and the next one of the same name is not folded in its place', async ({ doc }) => {
+  const text = '# One\n\none\n\n## Notes\n\nfirst\n\n## Notes\n\nsecond\n'
+  await doc.open(text)
+  await fold(doc, 'Notes').first().click()
+  expect(await visible(doc)).not.toContain('first')
+  await doc.disk(text.replace('one\n', 'one and more\n').replace('second', 'second and more'))
+  expect(await visible(doc)).not.toContain('first')
+  expect(await visible(doc)).toContain('second and more')
+  await doc.disk(text.replace('## Notes\n\nfirst\n\n', ''))
+  expect(await visible(doc)).toContain('second')
+  // Two that change places: it is the one with the same words.
+  await doc.open(text)
+  await fold(doc, 'Notes').first().click()
+  await doc.disk('# One\n\none\n\n## Notes\n\nsecond\n\n## Notes\n\nfirst\n')
+  expect(await visible(doc)).toContain('second')
+  expect(await visible(doc)).not.toContain('first')
+})

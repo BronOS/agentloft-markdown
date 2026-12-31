@@ -3,6 +3,7 @@
 
 import * as sdk from '/sdk/1/editor.js'
 import { propertiesEnd } from './lines.js'
+import { headingAfter } from '../held.js'
 import { notes, numbersIn, shownNote } from '../notes.js'
 
 const { Annotation, ChangeSet, EditorSelection, EditorState, StateEffect, StateField, Transaction } = sdk.state
@@ -139,9 +140,17 @@ export const folded = StateField.define({
       if (tr.annotation(Transaction.addToHistory) !== false) {
         tr.changes.iterChangedRanges((a, b) => { parts = parts.filter(({ from, to }) => b <= from || a > to) })
       }
-      parts = parts.map(({ at, from, to }) => ({
-        at: tr.newDoc.lineAt(tr.changes.mapPos(at, 1)).from, from: tr.changes.mapPos(from, -1), to: tr.changes.mapPos(to, 1),
-      }))
+      // Another program may take a part away, and at its place is then the next one, which nobody folded.
+      const other = tr.annotation(Transaction.addToHistory) === false
+      const since = { was: tr.startState.doc, changes: tr.changes }
+      parts = parts.flatMap(({ at, from, to }) => {
+        const mapped = tr.newDoc.lineAt(tr.changes.mapPos(at, 1)).from
+        const now = other ? headingAfter(since, tr.newDoc, at) : mapped
+        if (now === null) return []
+        // Where it ends is read again as soon as the text is.
+        if (now === mapped) return [{ at: now, from: tr.changes.mapPos(from, -1), to: tr.changes.mapPos(to, 1) }]
+        return [{ at: now, from: now + from - at, to: tr.newDoc.lineAt(Math.min(now + to - at, tr.newDoc.length)).to }]
+      })
     }
     for (const { value: { at, on } } of asked) {
       parts = parts.filter((p) => p.at !== at)
@@ -149,11 +158,6 @@ export const folded = StateField.define({
     }
     if (tr.docChanged || read || asked.length > 0) {
       parts = parts.map((p) => partAt(tr.state, p.at, p.from < p.to ? p : null)).filter((p) => p !== null)
-    }
-    // Another program took the part away, and at its place is now the next one, which nobody folded.
-    if (tr.docChanged && tr.annotation(Transaction.addToHistory) === false) {
-      const names = was.parts.map(({ at, from }) => tr.startState.sliceDoc(at, from))
-      parts = parts.filter(({ at, from }) => names.includes(tr.state.sliceDoc(at, from)))
     }
     // Who goes into a part sees it: with the find bar, with the outline, to a line, to a note.
     const ends = tr.state.selection.ranges.flatMap((r) => [r.anchor, r.head])

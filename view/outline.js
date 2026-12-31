@@ -1,6 +1,7 @@
 // The outline: a menu of the document's headings that goes to one, with a mark at the one in sight.
 
 import * as sdk from '/sdk/1/editor.js'
+import { headingAfter, watch } from './held.js'
 import { goTo, headings, TOP, wordsOf } from './live/headings.js'
 import { asMenu, isOpen } from './menu.js'
 
@@ -25,6 +26,8 @@ function inSight(view, all) {
 /** @param {HTMLElement} opener its button @param {HTMLElement} menu the button's popover @param {View} view */
 export function outline(opener, menu, view) {
   const items = asMenu(menu)
+  /** The file may change while the menu is open. @type {ReturnType<typeof watch> | null} */
+  let since = null
 
   /** @param {Heading} heading @param {string} name @param {boolean} here */
   const row = (heading, name, here) => {
@@ -39,8 +42,10 @@ export function outline(opener, menu, view) {
     words.textContent = item.title = name
     item.append(words)
     item.addEventListener('click', () => {
+      const at = since && headingAfter(since, view.state.doc, heading.at)
       menu.hidePopover()
-      goTo(view, heading)
+      // One that is gone leads nowhere.
+      if (at !== null) goTo(view, { ...heading, words: heading.words + at - heading.at })
     })
     return item
   }
@@ -57,6 +62,8 @@ export function outline(opener, menu, view) {
   menu.addEventListener('beforetoggle', (e) => {
     const open = e.newState === 'open'
     opener.setAttribute('aria-expanded', String(open))
+    since?.stop()
+    since = open ? watch(view) : null
     if (open) fill()
   })
   menu.addEventListener('toggle', () => {

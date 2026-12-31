@@ -3,6 +3,7 @@
 
 import * as sdk from '/sdk/1/editor.js'
 import { view as page } from '/sdk/1/view.js'
+import { stillAt, watch } from './held.js'
 import { goTo, headings, wordsOf } from './live/headings.js'
 import { linkAt } from './live/refs.js'
 import { headingFor, meaningOf } from './links.js'
@@ -11,7 +12,7 @@ import { heard, isGone, known, theFile } from './there.js'
 
 const { EditorSelection } = sdk.state
 const { EditorView, ViewPlugin, keymap } = sdk.view
-const { forceParsing } = sdk.language
+const { forceParsing, syntaxTree } = sdk.language
 
 /** @typedef {import('./live/lines.js').View} View */
 /** @typedef {import('./live/refs.js').Address} Address */
@@ -23,6 +24,16 @@ export const mac = /Mac|iP(hone|[oa]d)/.test(navigator.platform)
 export const beside = (e) => (mac ? e.metaKey : e.ctrlKey)
 /** How far a hand moves in a click, in pixels. */
 const STILL = 4
+
+/** The link that an address belongs to, with its words: by these it is known again. @param {View} view @param {Address} address */
+function around({ state }, { from, to }) {
+  const link = syntaxTree(state).resolveInner(from, 1).parent
+  const line = state.doc.lineAt(from)
+  return link !== null && /^(?:Link|Image|LinkReference|Autolink)$/.test(link.name) ? link : { from: line.from, to: Math.max(to, line.to) }
+}
+
+/** The file may change while a menu about a link is open. @type {ReturnType<typeof watch> | null} */
+let since = null
 
 /**
  * Opens what an address means. Only right in the handler of the person's act.
@@ -46,16 +57,26 @@ export function follow(view, to, spot, split, address) {
   }
   if (to.kind === 'web') return quietly(file.openLink(to.url, { split }))
   if (to.kind === 'mail') return quietly(page.openUrl(`mailto:${to.address}`))
+  const link = around(view, address)
   /** @type {Parameters<typeof pop>[3]} */
   const change = view.state.readOnly ? [] : [{
     icon: 'pen',
     words: 'Change the link',
     press() {
-      const end = address.text.endsWith('>') ? address.to - 1 : address.to
+      const now = since && stillAt(since, view.state.doc, link.from, link.to)
       view.focus()
-      view.dispatch({ selection: { anchor: Math.min(end, view.state.doc.length) }, scrollIntoView: true })
+      // One that is gone cannot be changed.
+      if (now === null) return
+      const end = now + address.to - link.from
+      view.dispatch({ selection: { anchor: address.text.endsWith('>') ? end - 1 : end }, scrollIntoView: true })
     },
   }]
+  /** @param {string} words @param {boolean} seen @param {Parameters<typeof pop>[3]} items */
+  const ask = (words, seen, items) => {
+    since?.stop()
+    const mine = since = watch(view)
+    pop(spot, words, seen, items, () => mine.stop())
+  }
   if (to.kind === 'heading') {
     forceParsing(view, view.state.doc.length, 500)
     const all = headings(view.state)
@@ -63,13 +84,13 @@ export function follow(view, to, spot, split, address) {
     if (heading !== undefined) return goTo(view, heading)
     // As in a browser, when no heading has that name.
     if (/^(?:top)?$/i.test(to.id)) return void (view.scrollDOM.scrollTop = 0)
-    return pop(spot, 'There is no such heading here', true, change)
+    return ask('There is no such heading here', true, change)
   }
   const open = () => quietly(file.openLink(to.path, { split, ...(to.line === null ? {} : { line: to.line }) }))
-  if (to.folder) return pop(spot, 'This is a folder, and does not open here', true, change)
+  if (to.folder) return ask('This is a folder, and does not open here', true, change)
   if (!isGone(view.state, to)) return open()
   // agentloft asks before it makes the file.
-  pop(spot, 'This file is not there', false, [{ icon: 'fileplus', words: `Make ${to.path}`, press: open }, ...change])
+  ask('This file is not there', false, [{ icon: 'fileplus', words: `Make ${to.path}`, press: open }, ...change])
 }
 
 /**

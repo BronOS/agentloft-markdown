@@ -9,6 +9,7 @@ import { tooBig } from './big.js'
 import { carrying } from './carry.js'
 import { mac } from './follow.js'
 import { press as format } from './format.js'
+import { watching } from './held.js'
 import { outline } from './outline.js'
 import { begin, modes, next, other, showAs } from './modes.js'
 
@@ -81,7 +82,7 @@ function open() {
     }),
   })
   const noted = carrying(sized)
-  const extensions = [modes(now.mode, file), noted.plugin, belowPanels]
+  const extensions = [modes(now.mode, file), noted.plugin, watching, belowPanels]
   const editor = sdk.createEditor(text, { file: noted.file, lineNumbers: false, extensions })
 
   /** @param {Mode} mode */
