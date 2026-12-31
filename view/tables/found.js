@@ -3,7 +3,7 @@
 
 import * as sdk from '/sdk/1/editor.js'
 import { propertiesEnd, readLine } from '../live/lines.js'
-import { endOf, readLines, readTable, tableAt } from './edits.js'
+import { endOf, readLines, readTable } from './edits.js'
 import { Drawn } from './drawn.js'
 
 const { Annotation, EditorState, StateField, Transaction } = sdk.state
@@ -98,24 +98,30 @@ function build(state, was, tr) {
   const { main } = state.selection
   /** Those of before, by where they are now. @type {Map<number, Found & { touched: boolean }>} */
   const known = new Map()
+  /** The same by where they began when something was written right at their start: a first pipe. @type {typeof known} */
+  const before = new Map()
   for (const f of was?.list ?? []) {
     const touched = tr !== null && tr.docChanged && tr.changes.touchesRange(f.from, f.to) !== false
     const [from, to] = tr === null ? [f.from, f.to] : [tr.changes.mapPos(f.from, 1), tr.changes.mapPos(f.to, -1)]
     const head = tr === null ? f.head : tr.changes.mapPos(f.head, 1)
-    if (from < to) known.set(from, { ...f, from, to, head, table: null, touched })
+    if (from >= to) continue
+    const old = { ...f, from, to, head, table: null, touched }
+    known.set(from, old)
+    if (tr !== null) before.set(tr.changes.mapPos(f.from, -1), old)
   }
   /** @type {Found[]} */
   const list = []
   const writing = was === null || was.writing < 0 ? -1 : tr?.changes.mapPos(was.writing, -1) ?? was.writing
   // Somebody types a table as text: it is not drawn under their hands, but when they go on below it.
-  const typed = tr !== null && tr.docChanged && tr.isUserEvent('input') && !tr.isUserEvent('input.paste') && !tr.annotation(fromCell)
+  const typed = tr !== null && tr.docChanged && tr.isUserEvent('input') && !tr.isUserEvent('input.paste') && !tr.isUserEvent('input.table')
+    && !tr.annotation(fromCell)
   const near = (/** @type {number} */ from, /** @type {number} */ to) =>
     main.head >= from && main.head <= doc.lineAt(Math.min(to + 1, doc.length)).to
   let stays = -1
 
   /** @param {number} from @param {number} to @param {number} head @param {Node | null} node */
   const add = (from, to, head, node) => {
-    const old = known.get(from)
+    const old = known.get(from) ?? before.get(from)
     if (near(from, to) && (writing === from || (typed && old === undefined && main.empty))) {
       stays = from
       return
@@ -261,46 +267,83 @@ export function heldIn(state) {
   return { anchor: near(anchor), head: near(head) }
 }
 
-/** How long a deletion beside a table may wait for the parser, in milliseconds. */
+/** How long a change beside a table may wait for the parser, in milliseconds. */
 const PARSE_MS = 200
+/** Why lines are blank: they part a table from what is around it. @param {string} text */
+const isBlank = (text) => !/[^\s>]/.test(text)
+/** What a quote or a list has before the words of its lines, as much as a blank line of it needs. @param {string} text */
+const leadOf = (text) => (/^[\s>]*/.exec(text)?.[0] ?? '').trimEnd()
+
+/** An empty line that keeps a table whole. `side`: where the caret stays that is right there. */
+/** @typedef {{ from: number, insert: string, side: -1 | 1 }} Blank */
+/**
+ * What is wrong with a table after a change beside it: the empty line that it lacks at its start or its end. Null when it is whole.
+ * @param {State} state @param {number} from where its lines are now @param {number} to @param {Table} was
+ * @param {boolean} pipes a line that begins with a pipe below it is meant as a row
+ * @returns {Blank | null}
+ */
+function lackOf(state, from, to, was, pipes) {
+  const { doc } = state
+  const [top, end] = [doc.lineAt(from), doc.lineAt(to)]
+  if (top.from !== from) return { from, insert: '\n\n', side: -1 }
+  const lead = leadOf(top.text)
+  if (end.to !== to) return { from: to, insert: `\n${lead}\n${lead === '' ? '' : `${lead} `}`, side: 1 }
+  const tree = ensureSyntaxTree(state, Math.min(doc.length, end.to + 1), PARSE_MS)
+  // Nobody knows in time.
+  if (tree === null) return null
+  /** @type {Table | null} */
+  let now = null
+  tree.iterate({
+    from,
+    to,
+    enter(n) {
+      if (n.name === 'Table' && doc.lineAt(n.from).from === from) now = readTable(state, n.node)
+      return now === null && HOLDS.has(n.name)
+    },
+  })
+  const is = /** @type {Table | null} */ (now)
+  if (is === null || is.width !== was.width) return { from, insert: `${lead}\n`, side: -1 }
+  for (let { to: at } = end; at < is.to;) {
+    const line = doc.lineAt(at + 1)
+    if (!pipes || !/^[\s>]*\|/.test(line.text)) return { from: line.from, insert: `${leadOf(line.text)}\n`, side: 1 }
+    at = line.to
+  }
+  return null
+}
+
+/** The lines right above and below a table. @param {State} state @param {Found} f */
+const around = ({ doc }, f) => [f.from > 0 ? doc.lineAt(f.from - 1) : null, f.to < doc.length ? doc.lineAt(f.to + 1) : null]
+
+/** The text after these changes, as it is parsed. @param {State} state @param {any} changes */
+const after = (state, changes) => state.update({ changes, filter: false })
 
 /**
- * A deletion by the person leaves a table as it is, whatever key or command makes it: the line breaks at its two ends stay, and the empty
- * line that keeps the text below from becoming a row of it, or the one above from taking it apart. Where nothing else is deleted the caret
- * goes into the table, or stays when it was on its way from it. All of a table can be deleted, with what is around it.
+ * What a deletion leaves out so that the tables beside it stay whole: the line breaks at their two ends, and the empty line that keeps the
+ * text below from becoming a row, or the one above from taking the table apart. What harms no table goes.
+ * @param {State} state @param {{ from: number, to: number, insert: string }[]} changes
  */
-export const kept = EditorState.transactionFilter.of((tr) => {
-  if (!tr.docChanged || !tr.isUserEvent('delete') || tr.isUserEvent('delete.table') || tr.annotation(fromCell)) return tr
-  const { startState: state } = tr
+function spare(state, changes) {
   const { doc } = state
-  /** @type {{ from: number, to: number, insert: string }[]} */
-  let changes = []
-  tr.changes.iterChanges((from, to, _a, _b, text) => changes.push({ from, to, insert: text.sliceString(0) }))
-  // Only a line break that goes brings lines together.
-  if (!changes.some((c) => doc.sliceString(c.from, c.to).includes('\n'))) return tr
-  const { list } = state.field(tables)
   /** @type {Found[]} */
   const held = []
-  /** @type {import('/sdk/1/editor.js').state.Transaction | null} */
-  let then = null
-  for (const f of list) {
-    const [above, below] = [f.from > 0 ? doc.lineAt(f.from - 1) : null, f.to < doc.length ? doc.lineAt(f.to + 1) : null]
+  // Only a line break that goes brings lines together.
+  if (!changes.some((c) => doc.sliceString(c.from, c.to).includes('\n'))) return { changes, held }
+  const then = after(state, changes)
+  for (const f of state.field(tables).list) {
+    const [above = null, below = null] = around(state, f)
     const all = changes.some((c) => c.from <= f.from && c.to >= f.to)
     // And only near the table does it matter to it.
     const near = changes.some((c) => c.to >= (above?.from ?? 0) - 1 && c.from <= (below?.to ?? doc.length))
     if (all || !near) continue
-    const edge = changes.some((c) => (c.from <= f.to && c.to > f.to) || (c.from < f.from && c.to >= f.from))
-    if (!edge) {
-      then ??= state.update({ changes: tr.changes, filter: false })
-      const [from, to] = [tr.changes.mapPos(f.from, 1), tr.changes.mapPos(f.to, -1)]
-      const was = tableOf(state, f)
-      const read = ensureSyntaxTree(then.state, Math.min(then.state.doc.length, then.state.doc.lineAt(to).to + 1), PARSE_MS)
-      const now = read && tableAt(then.state, from)
-      if (now && now.rows.length === was.rows.length && now.width === was.width && then.state.doc.lineAt(now.to).to === to) continue
-    }
+    const [from, to] = [then.changes.mapPos(f.from, 1), then.changes.mapPos(f.to, -1)]
+    const over = from > 0 ? then.newDoc.lineAt(from - 1).text : ''
+    // Words that come right above it from further up: not every program takes the table for one then.
+    const close = above !== null && isBlank(above.text) && !isBlank(over)
+    if (!close && lackOf(then.state, from, to, tableOf(state, f), false) === null) continue
     held.push(f)
-    const blank = (/** @type {typeof above} */ line) => line !== null && !/[^\s>]/.test(line.text)
-    const [low, high] = [blank(above) ? (above?.from ?? 0) - 1 : f.from - 1, blank(below) ? (below?.to ?? 0) + 1 : f.to + 1]
+    const [low, high] = [
+      above !== null && isBlank(above.text) ? above.from - 1 : f.from - 1, below !== null && isBlank(below.text) ? below.to + 1 : f.to + 1,
+    ]
     changes = changes.flatMap((c) => {
       if (c.to <= low || c.from >= high) return [c]
       // What is on the two sides of the table goes, and what keeps them from it stays.
@@ -308,33 +351,77 @@ export const kept = EditorState.transactionFilter.of((tr) => {
       return parts.filter((p) => p.to > p.from).map((p) => (p.to === c.to || p.from === c.from ? p : { ...p, insert: '' }))
     })
   }
-  if (held.length === 0) return tr
-  const userEvent = tr.annotation(Transaction.userEvent)
-  if (changes.length > 0) return { changes, scrollIntoView: true, ...(userEvent ? { userEvent } : {}) }
-  const { main } = state.selection
-  const back = held.find((f) => f.to < main.head && tr.changes.touchesRange(f.to, main.head) !== false && !tr.isUserEvent('delete.forward'))
-  const on = held.find((f) => f.from > main.head && !tr.isUserEvent('delete.backward'))
-  if (!main.empty || tr.isUserEvent('delete.line') || (back ?? on) === undefined) return []
-  const { rows } = tableOf(state, back ?? /** @type {Found} */ (on))
-  const anchor = back === undefined ? rows[0]?.cells[0]?.from : rows.at(-1)?.cells.at(-1)?.to
-  return { selection: { anchor: anchor ?? main.head }, scrollIntoView: true }
-})
+  return { changes, held }
+}
+
+/** So many tables can be beside one change, each with two ends. */
+const MOST = 6
 
 /**
- * Text that is written on the empty line right below a table would be a row of it: an empty line comes between. Who begins with a pipe
- * means a row.
+ * Whatever the person changes beside a table, by whatever key or command, the table stays as it is. All of it can be deleted, with what is
+ * around it, but nothing becomes a part of it by the way: a deletion leaves the lines that part it from the text (`spare`), and where the
+ * text comes to it all the same an empty line comes between. Only who writes a line that begins with a pipe right below means a row.
  */
-export const apart = EditorState.transactionFilter.of((tr) => {
-  if (!tr.docChanged || !tr.isUserEvent('input') || tr.annotation(fromCell)) return tr
+export const kept = EditorState.transactionFilter.of((tr) => {
+  const [deletes, moves] = [tr.isUserEvent('delete'), tr.isUserEvent('move')]
+  if (!tr.docChanged || !(deletes || moves || tr.isUserEvent('input')) || tr.annotation(fromCell)) return tr
+  if (['delete', 'move', 'input'].some((e) => tr.isUserEvent(`${e}.table`))) return tr
   const { startState: state } = tr
-  let at = -1
-  let insert = ''
-  tr.changes.iterChanges((from, to, start, _, text) => {
-    const line = state.doc.lineAt(from)
-    if (at >= 0 || line.from === 0 || to > line.to || /[^\s>]/.test(line.text) || !/^[^\n|]*[^\s>|]/.test(text.sliceString(0))) return
-    if (foundAt(state, line.from - 1) === null || foundAt(state, line.from) !== null) return
-    at = start - (from - line.from)
-    insert = `${line.text.trimEnd()}\n`
+  const { doc, selection: { main } } = state
+  const { list } = state.field(tables)
+  /** @type {{ from: number, to: number, insert: string }[]} */
+  const asked = []
+  tr.changes.iterChanges((from, to, _a, _b, text) => asked.push({ from, to, insert: text.toString() }))
+  const lines = asked.some((c) => c.insert.includes('\n') || doc.sliceString(c.from, c.to).includes('\n'))
+  /** Those that the change may matter to. A key in a paragraph with an empty line around it asks no parser. */
+  const near = list.filter((f) => {
+    const [above = null, below = null] = around(state, f)
+    const wide = lines ? 1 : 0
+    return asked.some((c) => c.to >= (above?.from ?? 0) - wide && c.from <= (below?.to ?? doc.length) + wide)
   })
-  return at < 0 ? tr : [tr, { changes: { from: at, insert }, sequential: true }]
+  if (near.length === 0) return tr
+  const { changes, held } = deletes ? spare(state, asked) : { changes: asked, held: [] }
+  if (changes.length === 0) {
+    // Nothing else is deleted: the caret goes into the table, or stays when it was on its way from it.
+    const back = held.find((f) => f.to < main.head && tr.changes.touchesRange(f.to, main.head) !== false && !tr.isUserEvent('delete.forward'))
+    const on = held.find((f) => f.from > main.head && !tr.isUserEvent('delete.backward'))
+    if (!main.empty || tr.isUserEvent('delete.line') || (back ?? on) === undefined) return []
+    const { rows } = tableOf(state, back ?? /** @type {Found} */ (on))
+    const anchor = back === undefined ? rows[0]?.cells[0]?.from : rows.at(-1)?.cells.at(-1)?.to
+    return { selection: { anchor: anchor ?? main.head }, scrollIntoView: true }
+  }
+  const userEvent = tr.annotation(Transaction.userEvent)
+  /** @type {import('/sdk/1/editor.js').state.TransactionSpec} */
+  const base = held.length === 0 ? tr : { changes, scrollIntoView: true, ...(userEvent ? { userEvent } : {}) }
+  let then = after(state, held.length === 0 ? tr.changes : changes)
+  // A line of the text that is moved, and not a row or all of a table.
+  const line = tr.isUserEvent('move.line') && foundAt(state, main.from) === null && foundAt(state, main.to) === null
+  /** @type {import('/sdk/1/editor.js').state.TransactionSpec[]} */
+  const more = []
+  let { selection } = held.length === 0 ? tr : then
+  for (const f of near) {
+    // What changes the table itself, or takes it away, is no harm beside it.
+    const inside = asked.some((c) => c.from < f.to && c.to > f.from)
+    if (inside && line) return []
+    if (inside) continue
+    let [from, to] = [then.changes.mapPos(f.from, 1), then.changes.mapPos(f.to, -1)]
+    for (let lack = lackOf(then.state, from, to, tableOf(state, f), !deletes); lack !== null && more.length < MOST;) {
+      if (line) return []
+      const { side, ...change } = lack
+      const { changes: put } = then.state.update({ changes: change, filter: false })
+      const next = after(state, then.changes.compose(put))
+      ;[from, to] = [put.mapPos(from, 1), put.mapPos(to, -1)]
+      const still = lackOf(next.state, from, to, tableOf(state, f), !deletes)
+      // An empty line is no help here: what is above takes the table in, a fence for one.
+      if (still !== null && still.from === lack.from + (side < 0 ? change.insert.length : 0)) break
+      selection = (selection ?? then.newSelection).map(put, side)
+      more.push({ changes: change, sequential: true })
+      then = next
+      lack = still
+    }
+  }
+  const last = more.at(-1)
+  if (last === undefined) return base === tr ? tr : base
+  last.selection = selection ?? then.newSelection
+  return [base, ...more]
 })

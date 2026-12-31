@@ -490,3 +490,52 @@ test('each line keeps its own end when a row goes one down', async ({ doc }) => 
   await isOn(doc, '2,0')
   expect(await doc.edited()).toBe('| a |\r\n|---|\r\n| c |\r\n| b |\n| d |\r\n')
 })
+
+// ── One thing after another ──
+
+test('+ works after a drag, wherever that ended', async ({ doc, page }) => {
+  await doc.open(DOC)
+  await drag(doc, 'row', 1, 1, await middle(cell(doc, 2, 0)))
+  await page.keyboard.press('Escape')
+  await page.mouse.up()
+  await hover(doc, 1, 1)
+  await press(doc, hand(doc, 'addRow'))
+  await isOn(doc, '4,0')
+  await drag(doc, 'column', 1, 0, await middle(cell(doc, 1, 1)))
+  await page.mouse.up()
+  await hover(doc, 1, 1)
+  await press(doc, hand(doc, 'addColumn'))
+  await isOn(doc, '0,3')
+})
+
+test('from one handle’s menu to the other’s: the second is the one that is open', async ({ doc }) => {
+  await doc.open(DOC)
+  await menu(doc, 'column', 2, 1)
+  await press(doc, hand(doc, 'row'))
+  await expect(pop(doc)).toHaveCount(1)
+  await expect(pop(doc)).toHaveAccessibleName('Row 2')
+  await expect(hand(doc, 'column')).toHaveAttribute('aria-expanded', 'false')
+  await expect(table(doc).locator('.md-around')).toHaveClass(/md-busy/)
+  // Another press closes it, and one more opens it.
+  await press(doc, hand(doc, 'row'))
+  await expect(pop(doc)).toHaveCount(0)
+  await menu(doc, 'column', 2, 1)
+  await press(doc, hand(doc, 'row'))
+  await expect(pop(doc)).toHaveAccessibleName('Row 2')
+  // The table is another one on the disk: the row that was meant has another number.
+  await doc.disk(having(HEAD, DASH, '| New | x | y |', A, B, C))
+  await expect(pop(doc)).toHaveCount(0)
+})
+
+test('a table that gets its first outer pipe stays drawn, and one types on in it', async ({ doc }) => {
+  await doc.open('Top\n\na | b\n--- | ---\nc | d\n')
+  await choose(doc, 'column', 1, 0, 'Insert to the left')
+  await isOn(doc, '0,0')
+  await doc.type('x')
+  await expect(table(doc).locator('tr').nth(0).locator('th')).toHaveText(['x', 'a', 'b'])
+  await doc.open('a | b\n--- | ---\n| c | dd |\n')
+  await choose(doc, 'column', 1, 1, 'Line up the table')
+  await isOn(doc, '0,0')
+  await expect(table(doc)).toHaveCount(1)
+  expect(await doc.text()).toBe('| a   | b   |\n| --- | --- |\n| c   | dd  |\n')
+})

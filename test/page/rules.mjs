@@ -57,7 +57,7 @@ test('no way to delete back joins the line below to a table', async ({ doc }) =>
 
 test('no way to delete on joins the line above to a table', async ({ doc }) => {
   for (const above of ['Words', '# Head', '> said', '']) {
-    const text = `Top\n\n${above}\n${TABLE}\n`
+    const text = `${above === '' ? 'Top.' : 'Top\n\n'}${above}\n${above === '' ? '\n' : ''}${TABLE}\n`
     await doc.open(text)
     for (const name of ON) {
       await doc.page.evaluate(async (at) => {
@@ -113,6 +113,134 @@ test('what is no danger to a table is deleted as ever', async ({ doc }) => {
   await select(doc, 'ore', 'Aft')
   await doc.press('Backspace')
   expect(await doc.text()).toBe('Befer the table\n')
+})
+
+/** Puts the caret at a place, or selects from there to another one. */
+const put = (doc, anchor, head = anchor) => doc.page.evaluate(async ([a, b]) => {
+  const v = await globalThis.stand.view()
+  v.focus()
+  v.dispatch({ selection: { anchor: a, head: b } })
+}, [anchor, head])
+
+test('a line right below a table that loses its mark is no row: an empty line comes between', async ({ doc }) => {
+  for (const [mark, words] of [['# ', 'Head'], ['- ', 'item'], ['> ', 'said']]) {
+    await doc.open(`${TABLE}\n${mark}${words}\n`)
+    await put(doc, TABLE.length + 1, TABLE.length + 1 + mark.length)
+    await doc.press('Backspace')
+    expect(await doc.text(), mark).toBe(`${TABLE}\n\n${words}\n`)
+    // And one goes on where one was.
+    await doc.type('x')
+    expect(await doc.text(), mark).toBe(`${TABLE}\n\nx${words}\n`)
+    await doc.press('Mod+z', 'Mod+z')
+    expect(await doc.text(), mark).toBe(`${TABLE}\n${mark}${words}\n`)
+  }
+  // The space alone makes a heading.
+  await doc.open(`${TABLE}\n# Head\n`)
+  await doc.at('Head')
+  await run(doc, 'deleteCharBackward')
+  expect(await doc.text()).toMatch(/\| c \| d \|\n\n#?Head\n$/)
+  await expect(table(doc).locator('tr')).toHaveCount(2)
+  // A line that goes away gives its place to the next one.
+  await doc.open(`${TABLE}\n# Head\nText\n`)
+  await doc.at('Head')
+  await run(doc, 'deleteLine')
+  expect(await doc.text()).toBe(`${TABLE}\n\nText\n`)
+})
+
+test('what is typed or pasted over the lines beside a table joins nothing to it', async ({ doc }) => {
+  const after = DOC.indexOf('\nAfter')
+  for (const write of [() => doc.type('x'), () => doc.paste({ 'text/plain': 'x' })]) {
+    await doc.open(DOC)
+    await put(doc, after, after + 3)
+    await write()
+    expect(await doc.text()).toBe(DOC.replace('\nAf', '\nx'))
+    await doc.type('y')
+    expect(await doc.text()).toBe(DOC.replace('\nAf', '\nxy'))
+    await doc.open(DOC)
+    await put(doc, 6, 8)
+    await write()
+    expect(await doc.text()).toBe(DOC.replace('Before', 'Beforex'))
+    await doc.type('y')
+    expect(await doc.text()).toBe(DOC.replace('Before', 'Beforexy'))
+  }
+  // Text that is dragged away with the empty line.
+  await doc.open(DOC)
+  await doc.page.evaluate(async (at) => {
+    const v = await globalThis.stand.view()
+    v.dispatch({ changes: [{ from: 0, insert: '\nAfter' }, { from: at, to: at + 6 }], userEvent: 'move.drop' })
+  }, after)
+  expect(await doc.text()).toBe(`\nAfterBefore\n\n${TABLE}\n\n the table\n`)
+})
+
+test('who writes a pipe right below a table means a row, and a fence above it takes it in', async ({ doc }) => {
+  await doc.open(DOC)
+  await put(doc, DOC.indexOf('\nAfter'))
+  await doc.type('| x')
+  expect(await doc.text()).toBe(DOC.replace('\n\nAfter', '\n|  x |\n\nAfter'))
+  await expect(table(doc).locator('tr')).toHaveCount(3)
+  await doc.open(DOC)
+  await put(doc, 7)
+  await doc.type('```')
+  expect(await doc.text()).toBe(DOC.replace('Before\n', 'Before\n```'))
+})
+
+test('a line of the text that is moved stops at a table', async ({ doc }) => {
+  await doc.open(DOC)
+  await doc.at('After')
+  await doc.press('Alt+ArrowUp', 'Alt+ArrowUp')
+  expect(await doc.text()).toBe(DOC)
+  const tight = `# Over\n${TABLE}\n# Under\n`
+  await doc.open(tight)
+  await doc.at('Under')
+  await doc.press('Alt+ArrowUp')
+  await doc.at('Over')
+  await doc.press('Alt+ArrowDown')
+  expect(await doc.text()).toBe(tight)
+})
+
+test('an empty line beside a table goes when nothing comes to the table by it', async ({ doc }) => {
+  await doc.open(`\n${TABLE}\n`)
+  await put(doc, 0)
+  await doc.press('Delete')
+  expect(await doc.text()).toBe(`${TABLE}\n`)
+  await isOn(doc, '0,0')
+  await doc.open(`\n${TABLE}\n`)
+  await put(doc, 0)
+  await run(doc, 'deleteLine')
+  expect(await doc.text()).toBe(`${TABLE}\n`)
+  for (const top of ['', 'Top\n\n']) {
+    await doc.open(`${top}Words\n\n${TABLE}\n`)
+    await put(doc, top.length, top.length + 7)
+    await doc.press('Backspace')
+    expect(await doc.text()).toBe(`${top}${TABLE}\n`)
+  }
+  await doc.open(`${TABLE}\n\n\nAfter\n`)
+  await put(doc, TABLE.length + 1)
+  await doc.press('Backspace')
+  expect(await doc.text()).toBe(`${TABLE}\n\nAfter\n`)
+  await isOn(doc, '1,1')
+})
+
+test('the key for the next hit goes past those that are no cell’s', async ({ doc }) => {
+  const two = `${DOC}\n${TABLE}\n\nlast --- one\n`
+  await doc.open(two)
+  await doc.at('Before')
+  await doc.press('Mod+f')
+  await doc.type('---')
+  await doc.press('Enter', 'Escape')
+  await isOn(doc, '0,0')
+  for (const where of ['0,1', '0,0', '0,1']) {
+    await doc.press('Mod+g')
+    await isOn(doc, where)
+  }
+  await doc.press('Mod+g')
+  await isOn(doc, 'text')
+  expect(await doc.caret()).toEqual([two.indexOf('--- one'), two.indexOf('--- one') + 3])
+  await doc.press('Mod+Shift+g')
+  await isOn(doc, '0,1')
+  await doc.press('Mod+Shift+g')
+  await isOn(doc, '0,0')
+  expect(await doc.text()).toBe(two)
 })
 
 // ── What is selected ──

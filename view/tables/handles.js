@@ -74,6 +74,8 @@ export class Handles {
       out.tabIndex = -1
       out.append(icon(picture))
       // The caret stays where it is. When the keys are not in this page the press brings them.
+      // What the press before it did is over. That of a handle says more (`press`).
+      out.addEventListener('pointerdown', () => { this.spent = false })
       out.addEventListener('mousedown', (e) => document.hasFocus() && e.preventDefault())
       out.addEventListener('click', (e) => {
         // A key makes a click as well, which no press began.
@@ -269,6 +271,8 @@ export class Handles {
     this.open = handle
     pop({ left, bottom }, handle.getAttribute('aria-label') ?? '', false, items, () => {
       handle.setAttribute('aria-expanded', 'false')
+      // The other handle's menu came in its place, before one hears that this one is gone.
+      if (this.open !== handle) return
       this.around.classList.remove('md-busy')
       this.open = null
       this.place()

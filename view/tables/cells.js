@@ -13,7 +13,7 @@ import { refs } from '../live/refs.js'
 import { heard } from '../there.js'
 import { drawAgain, drawCell, tdOf } from './drawn.js'
 import { addRow, around, endOf, fromSource, mended, sameCell } from './edits.js'
-import { apart, canType, chosen, foundAt, fromCell, heldIn, kept, placeAt, tableOf, tables } from './found.js'
+import { canType, chosen, foundAt, fromCell, heldIn, kept, placeAt, tableOf, tables } from './found.js'
 import { handlesOf, onHandle } from './handles.js'
 
 const { Annotation, ChangeSet, EditorSelection, EditorState, Prec, Transaction } = sdk.state
@@ -149,6 +149,10 @@ class Cells {
     /** The cell had the keys before the page was drawn anew: without its table it has none any more. */
     this.had = false
     this.over = false
+    /** A hit that is no cell's, and the caret that took its place: from there the search would find it again. */
+    /** @type {{ hit: State['selection'], now: State['selection'], doc: State['doc'] } | null} */
+    this.passed = null
+    this.quiet = false
     this.settle = this.settle.bind(this)
     // The keys may have come before the tables did.
     queueMicrotask(this.settle)
@@ -214,6 +218,7 @@ class Cells {
 
   /** After the page is drawn. @param {ViewUpdate} u */
   after(u) {
+    if (this.quiet) return
     const { state } = u
     const own = u.transactions.some((tr) => tr.annotation(fromCell))
     const other = (u.docChanged || u.selectionSet) && !own
@@ -249,11 +254,27 @@ class Cells {
     const { view } = this
     if (this.over || !view.hasFocus || !canType(view.state)) return
     const held = heldIn(view.state)
-    if (held !== null) return view.dispatch({ selection: held })
+    if (held !== null) {
+      const { selection: hit, doc } = view.state
+      view.dispatch({ selection: held })
+      this.passed = { hit, now: view.state.selection, doc }
+      return
+    }
     const [to, { main }, on] = [chosen(view.state), view.state.selection, this.now]
     // One that its row does not have yet cannot be told from the one before it.
     if (on !== null && !on.gone && main.empty && main.head === on.from && view.contentDOM.contains(on.td)) this.select(main)
     else if (to !== null) this.open(to.found, to.r, to.c, main)
+  }
+
+  /** The next hit, or the one before, from the last one on, also when that is not what is selected. @param {(view: View) => boolean} find */
+  search(find) {
+    const { view, passed } = this
+    if (passed !== null && passed.doc === view.state.doc && passed.now.eq(view.state.selection)) {
+      this.quiet = true
+      view.dispatch({ selection: passed.hit })
+      this.quiet = false
+    }
+    return find(view)
   }
 
   /** The cell takes what the document has. @param {{ anchor: number, head: number }} [select] places in the document */
@@ -662,8 +683,7 @@ class Cells {
       { key: 'Mod-y', run: doc(redo), preventDefault: true },
       { key: 'Mod-u', run: doc(undoSelection), shift: doc(redoSelection), preventDefault: true },
       { key: 'Mod-f', run: doc(openSearchPanel), preventDefault: true },
-      { key: 'Mod-g', run: doc(findNext), shift: doc(findPrevious), preventDefault: true },
-      { key: 'F3', run: doc(findNext), shift: doc(findPrevious), preventDefault: true },
+      ...searchKeys(() => view),
       { key: 'Mod-Alt-g', run: doc(gotoLine), preventDefault: true },
       { key: 'Mod-b', run: wrap('**'), preventDefault: true },
       { key: 'Mod-i', run: wrap('*'), preventDefault: true },
@@ -679,6 +699,12 @@ class Cells {
     this.now = null
   }
 }
+/** The keys for the next hit and the one before, in the text and in a cell. @param {(at: View) => View} of the document's own editor */
+function searchKeys(of) {
+  const go = (/** @type {typeof findNext} */ find) => (/** @type {View} */ at) => of(at).plugin(cells)?.search(find) ?? false
+  return ['Mod-g', 'F3'].map((key) => ({ key, run: go(findNext), shift: go(findPrevious), preventDefault: true }))
+}
+
 /** The editor of cells: `view.plugin(cells)`. */
 export const cells = ViewPlugin.fromClass(Cells)
 
@@ -792,7 +818,6 @@ const aside = (right) => (/** @type {View} */ view) =>
 export const drawnTables = () => [
   tables,
   cells,
-  apart,
   kept,
   inSpace,
   toCell,
@@ -808,5 +833,6 @@ export const drawnTables = () => [
     { key: 'ArrowLeft', run: aside(false) },
     // The SDK's editor hears this key before a cell does.
     { key: 'Escape', run: escape },
+    ...searchKeys((view) => view),
   ])),
 ]
