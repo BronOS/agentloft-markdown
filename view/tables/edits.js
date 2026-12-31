@@ -302,25 +302,33 @@ function changesOf(row, parts) {
  * for it gets its missing cells.
  * @param {Table} table @param {number} r 0 is the header @param {number} c @param {string} text @returns {Change[]}
  */
-export function setCell(table, r, c, text) {
+export const setCell = (table, r, c, text) => setCells(table, r, new Map([[c, text]]))
+
+/** The same for several cells of a row. @param {Table} table @param {number} r @param {ReadonlyMap<number, string>} texts by the column */
+export function setCells(table, r, texts) {
   const row = table.rows[r]
-  if (row === undefined || c < 0 || c >= table.width) return []
-  const now = toSource(text)
-  const cell = row.cells[c]
-  if (now === (cell?.text ?? '')) return []
+  if (row === undefined) return []
   const slots = slotsOf(row)
-  while (slots.length <= c) slots.push(fresh())
-  const slot = /** @type {Slot} */ (slots[c])
-  slot.text = cell === undefined ? [now] : instead(cell.from, cell.text, now)
-  slot.says = now
-  // An empty cell without room gets some; one without any text left keeps what it has.
-  if (cell !== undefined && cell.text === '') {
-    if (cell.from === cell.start) slot.lead = [' ']
-    if (cell.to === cell.end) slot.trail = [' ']
+  let open = row.open
+  let same = true
+  for (const [c, text] of texts) {
+    const now = toSource(text)
+    const cell = row.cells[c]
+    if (c < 0 || c >= table.width || now === (cell?.text ?? '')) continue
+    same = false
+    while (slots.length <= c) slots.push(fresh())
+    const slot = /** @type {Slot} */ (slots[c])
+    slot.text = cell === undefined ? [now] : instead(cell.from, cell.text, now)
+    slot.says = now
+    // An empty cell without room gets some; one without any text left keeps what it has.
+    if (cell !== undefined && cell.text === '') {
+      if (cell.from === cell.start) slot.lead = [' ']
+      if (cell.to === cell.end) slot.trail = [' ']
+    }
+    // What was the first word of its line may not begin one any more.
+    open ||= c === 0 && !PLAIN.test(now)
   }
-  // What was the first word of its line may not begin one any more.
-  const opens = c === 0 && !row.open && !PLAIN.test(now)
-  return write(row, slots, { whole: r === 0, open: row.open || opens })
+  return same ? [] : write(row, slots, { whole: r === 0, open })
 }
 
 /**

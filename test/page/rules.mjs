@@ -328,6 +328,35 @@ test('a hit of the find bar that is no cell’s is seen, and a key after it chan
 
 // ── The cell that is typed in ──
 
+test('what the find bar replaces is written as a cell has it, one by one and all at once', async ({ doc, page }) => {
+  const text = 'One and two\n\n| read and write | done |\n|---|---|\n| and | x |\n\nand on\n'
+  const fill = async (what, by) => {
+    await doc.open(text)
+    await doc.at('One')
+    await doc.press('Mod+f')
+    const bar = page.locator('.cm-panels')
+    await bar.getByRole('textbox', { name: 'Find' }).fill(what)
+    await bar.getByRole('textbox', { name: 'Replace with' }).fill(by)
+    return bar
+  }
+  const bar = await fill('and', '|')
+  await bar.getByRole('button', { name: 'Replace all' }).click()
+  await expect.poll(() => doc.text()).toBe('One | two\n\n| read \\| write | done |\n|---|---|\n| \\| | x |\n\n| on\n')
+  await expect(page.locator('.md-table')).toHaveCount(1)
+  const step = await fill('and', '|')
+  await step.getByRole('button', { name: 'Next' }).click()
+  for (const now of [
+    'One | two\n\n| read and write | done |\n|---|---|\n| and | x |\n\nand on\n',
+    'One | two\n\n| read \\| write | done |\n|---|---|\n| and | x |\n\nand on\n',
+    'One | two\n\n| read \\| write | done |\n|---|---|\n| \\| | x |\n\nand on\n',
+    'One | two\n\n| read \\| write | done |\n|---|---|\n| \\| | x |\n\n| on\n',
+  ]) {
+    await step.getByRole('button', { name: 'Replace', exact: true }).click()
+    await expect.poll(() => doc.text()).toBe(now)
+  }
+  expect(await doc.edited()).toBe(await doc.text())
+})
+
 test('a `\\` right before the pipe after it does not take it, whatever spaces stand there', async ({ doc }) => {
   const tight = '|a|b|\n|---|---|\n|c|d|\n'
   await doc.open(tight)
