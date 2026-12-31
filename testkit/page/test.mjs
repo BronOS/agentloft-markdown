@@ -82,6 +82,9 @@ class Doc {
   /** The editor has measured and drawn what changed until now. */
   drawn = () => this.page.evaluate(() => globalThis.stand.drawn())
 
+  /** The parser has read the text to its end, and what it found is drawn. */
+  parsed = () => this.page.evaluate(() => globalThis.stand.parsed())
+
   /** The document as it is now. */
   text = () => this.page.evaluate(async () => (await globalThis.stand.view()).state.doc.toString())
   /** The text handed over last, null when none was. */

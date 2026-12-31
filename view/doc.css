@@ -5,7 +5,8 @@
 html, body { height: 100%; }
 #page { position: relative; height: 100%; overflow: hidden; }
 /* The room beside the words, before them for the marks that hang there. */
-#text { height: 100%; --before: 68px; --after: 40px; --size: 15px; --bar: linear-gradient(var(--al-border-strong) 0 0); }
+#text { height: 100%; --wide: 68px; --narrow: 40px; --before: var(--wide); --after: var(--narrow); --size: 15px;
+  --bar: linear-gradient(var(--al-border-strong) 0 0); }
 
 /* The switch at the top right. */
 #tools { position: absolute; z-index: 4; top: calc(var(--below, 0px) + 8px); right: 18px; display: flex; gap: 4px; align-items: center; }
@@ -15,6 +16,19 @@ html, body { height: 100%; }
 }
 .seg button[aria-pressed='true'] { background: var(--al-accent-soft); color: var(--al-accent); font-weight: 600; }
 
+#page button svg { width: 15px; height: 15px; fill: none; stroke: currentColor; stroke-width: 1.8;
+  stroke-linecap: round; stroke-linejoin: round; }
+#outline { width: 30px; height: 30px; background: var(--al-bg-menu); border: 1px solid var(--al-border); color: var(--al-fg-muted); }
+#outline[aria-expanded='true'] { color: var(--al-accent); }
+#headings { max-height: min(60vh, 480px); overflow: auto; }
+#headings p { margin: 0; padding: 8px 9px; color: var(--al-fg-muted); }
+#headings .al-mi { padding-inline-start: calc(10px + (var(--level) - 1) * 14px); }
+#headings .al-lbl { white-space: nowrap; }
+#headings [aria-current='true'] { color: var(--al-accent); }
+@supports not (position-area: block-end) {
+  #headings { position: fixed; inset: calc(var(--below, 0px) + 44px) 18px auto auto; }
+}
+
 /* Live and Reading: a page of prose, as wide as one reads. */
 #text > .cm-editor:is([data-mode='live'], [data-mode='reading']) {
   color: var(--al-fg);
@@ -22,7 +36,8 @@ html, body { height: 100%; }
   > .cm-scroller { font: 15px/1.65 var(--al-font-ui); }
   > .cm-scroller > .cm-gutters { background: var(--al-bg); }
   > .cm-scroller > .cm-content { max-width: 798px; margin: 0 auto; padding: 56px 0 40vh; caret-color: var(--al-fg); }
-  > .cm-scroller > .cm-content > .cm-line { padding: 0; padding-inline: calc(var(--before) + var(--in, 0px)) var(--after); }
+  > .cm-scroller > .cm-content > .cm-line { padding: 0;
+    padding-inline: calc(var(--before) + var(--in, 0px)) calc(var(--after) + var(--out, 0px)); }
   > .cm-scroller > .cm-content > .cm-activeLine { background: none; }
   > .cm-scroller > .cm-cursorLayer > .cm-cursor { border-left-color: var(--al-fg); }
 }
@@ -32,35 +47,107 @@ html, body { height: 100%; }
 #text > .cm-editor[data-mode='source'] > .cm-scroller > .cm-content { padding: 48px 0 60px; }
 
 @media (max-width: 620px) {
-  #text { --before: 58px; --after: 26px; }
+  #text { --wide: 58px; --narrow: 26px; }
 }
 
 /* The text as it is drawn (`live/`): what a line is, by its class. */
 #text > .cm-editor > .cm-scroller > .cm-content > .cm-line {
   /* A line whose marks all hang beside it is as high as one with words. */
-  &[class*='md-'] { position: relative; box-sizing: content-box; min-height: 1lh; }
+  &[class*='md-'] {
+    position: relative; box-sizing: content-box; min-height: 1lh;
+    padding-block: calc(var(--box-over, 0px) + var(--over, 0px)) calc(var(--box-under, 0px) + var(--under, 0px));
+  }
   /* The SDK colours the source; here the look says it. */
   &:not(.md-raw) span:not([class*='md-'], .cm-specialChar) { color: inherit; font: inherit; text-decoration: none; }
   &.md-blank { line-height: 17px; }
 
   &.md-heading { font-size: var(--size); font-weight: 680; line-height: 1.3; letter-spacing: -.01em; text-wrap: pretty; }
-  &.md-h1 { padding-block: 4px 6px; --size: 27px; }
-  &.md-h2 { padding-block: 16px 2px; --size: 20px; }
-  &.md-h3 { padding-block: 10px 0; --size: 16.5px; }
+  &.md-h1 { --over: 4px; --under: 6px; --size: 27px; }
+  &.md-h2 { --over: 16px; --under: 2px; --size: 20px; }
+  &.md-h3 { --over: 10px; --size: 16.5px; }
   &.md-under { font: 12.5px/13px var(--al-font-mono); }
 
-  &.md-quote { color: var(--al-fg-muted); background-repeat: no-repeat; background-size: 3px 100%; }
+  &.md-quote { color: var(--al-fg-muted); background-repeat: no-repeat; background-size: 3px calc(100% - var(--box-under, 0px)); }
   &.md-done { color: var(--al-fg-muted); text-decoration: line-through; text-decoration-color: var(--al-fg-subtle); }
   &.md-rule:not(.md-here)::after {
     content: ''; position: absolute; top: 50%; border-top: 1px solid var(--al-border-strong);
     inset-inline: calc(var(--before) + var(--in, 0px)) var(--after);
   }
-  &:is(.md-rule, .md-under) .md-line { color: var(--al-fg-subtle); }
-  &:is(.md-rule, .md-under):not(.md-here) .md-line { visibility: hidden; }
-  /* Shown as it is written, in the colours of code. */
-  &.md-raw {
-    font: 12.5px/1.6 var(--al-font-mono); color: var(--al-term-fg); background-color: var(--al-term-bg); background-clip: content-box;
+  &:is(.md-rule, .md-under, .md-fence) .md-line { color: var(--al-fg-subtle); }
+  &:is(.md-rule, .md-under, .md-fence):not(.md-here) .md-line { visibility: hidden; }
+
+  /* A box is drawn by its lines, each with its part of the edge, behind what is selected (which CodeMirror draws at -1 and below). */
+  &.md-callout::before, &.md-raw::after { content: ''; position: absolute; border: 0 solid; border-inline-width: 1px;
+    pointer-events: none; }
+
+  /* Shown as it is written, in the colours of code: code, and what is not drawn. */
+  &.md-raw { --out: 15px; font: 12.5px/1.6 var(--al-font-mono); color: var(--al-term-fg); }
+  /* The SDK gives it the colour that `code` within a line has in Source. */
+  &.md-plain span:not([class*='md-'], .cm-specialChar, .md-corner *) { color: inherit; }
+  &.md-raw::after {
+    z-index: -8; border-color: var(--al-border); background: var(--al-term-bg);
+    inset: calc(var(--box-over, 0px) + var(--gap-over, 0px)) calc(var(--after) + var(--right, 0px))
+      calc(var(--box-under, 0px) + var(--gap-under, 0px)) calc(var(--before) + var(--raw, 0px));
   }
+  &.md-raw-top { --gap-over: 2px; --over: 14px; }
+  &.md-raw-end { --gap-under: 2px; --under: 14px; }
+  &.md-raw-top::after { border-top-width: 1px; border-start-start-radius: var(--al-radius-m); border-start-end-radius: var(--al-radius-m); }
+  &.md-raw-end::after { border-bottom-width: 1px; border-end-start-radius: var(--al-radius-m); border-end-end-radius: var(--al-radius-m); }
+  /* A fence is the box's edge, whether one sees it or not: the code never moves. */
+  &.md-fence { font: 12.5px/12px var(--al-font-mono); }
+  &.md-fence.md-raw-top { --over: 4px; }
+  &.md-fence.md-raw-end { --under: 5px; }
+  &.md-fence .md-line { position: relative; top: 3px; }
+  &.md-fence .md-line span { color: inherit; }
+  &.md-beside { --out: 100px; }
+  .md-corner {
+    position: absolute; z-index: 1; top: calc(var(--box-over, 0px) + 7px); right: calc(var(--after) + var(--right, 0px) + 6px);
+    display: flex; align-items: center; gap: 4px; color: var(--al-fg-subtle); font: var(--al-text-s)/24px var(--al-font-ui);
+    white-space: nowrap; user-select: none; -webkit-user-select: none;
+  }
+  .md-corner button { opacity: 0; }
+  &.md-here .md-corner button, .md-corner[data-over] button, .md-corner button:focus { opacity: 1; }
+
+  &.md-callout { --out: 15px; --right: 15px; color: var(--al-fg); }
+  &.md-callout.md-raw { --out: 30px; }
+  &.md-callout.md-beside { --out: 115px; }
+  &.md-callout::before {
+    z-index: -9; inset: 0 var(--after) 0 calc(var(--before) + var(--callout, 0px));
+    border-color: color-mix(in srgb, var(--kind) 40%, transparent); background: color-mix(in srgb, var(--kind) 9%, transparent);
+  }
+  &.md-callout-top { --box-over: 11px; }
+  &.md-callout-end { --box-under: 12px; }
+  &.md-callout-top::before { border-top-width: 1px; border-radius: var(--al-radius-m) var(--al-radius-m) 0 0; }
+  &.md-callout-end::before { border-bottom-width: 1px; border-radius: 0 0 var(--al-radius-m) var(--al-radius-m); }
+  /* In a box a line from right to left has its room on the other side, so that the box has one edge. */
+  &.md-callout[dir='rtl'] { --before: var(--narrow); --after: var(--wide); }
+  &.md-callout[dir='rtl']::before { inset: 0 var(--before) 0 calc(var(--after) + var(--callout, 0px)); }
+  &.md-note, .md-note { --kind: var(--al-status-busy); }
+  &.md-tip, .md-tip { --kind: var(--al-status-waiting); }
+  &.md-important, .md-important { --kind: var(--al-project-purple); }
+  &.md-warning, .md-warning { --kind: var(--al-status-needs-you); }
+  &.md-caution, .md-caution { --kind: var(--al-status-exited); }
+  .md-title { font-weight: 650; color: var(--kind); }
+  .md-off.md-named { vertical-align: baseline; }
+  .md-named::after { content: attr(data-name); visibility: visible; font: 650 15px/1 var(--al-font-ui); color: var(--kind); }
+
+  &.md-prop { font-size: 13px; line-height: 1.75; }
+  &.md-prop.md-fence { font: 12.5px/12px var(--al-font-mono); }
+  .md-key { display: inline-block; min-width: 88px; color: var(--al-fg-subtle); }
+  &:not(.md-here) .md-colon { visibility: hidden; }
+
+  /* Folding: the button stands where the marks hang, so it is there while they are not. */
+  .md-fold {
+    position: absolute; inset-inline-start: calc(var(--before) - 26px); top: calc(var(--over, 0px) + var(--size) * .65 - 11px);
+    width: 22px; height: 22px; padding: 0; opacity: 0;
+  }
+  .md-fold svg { transition: rotate .12s; }
+  .md-fold[aria-expanded='false'] svg { rotate: -90deg; }
+  &:hover > .md-fold, .md-fold:focus, .md-fold[aria-expanded='false'] { opacity: 1; }
+  &.md-here > .md-fold { opacity: 0; pointer-events: none; }
+  .md-more { height: auto; margin: 0; padding: 0 6px; border: 0; background: none; color: var(--al-fg-subtle); font: inherit;
+    line-height: 1; }
+  .md-more:hover { color: var(--al-fg); }
 
   /* Marks at the start of a line end where its words begin, seen or not: they take no room, so the words never move. */
   .md-hang {
@@ -75,7 +162,7 @@ html, body { height: 100%; }
   .md-box input { display: block; margin: 5px 0 0; cursor: pointer; }
   .md-box input:disabled { cursor: auto; opacity: 1; }
   /* What the editor puts beside a widget is a place to break a line, before a long first word for one. */
-  .md-box + .cm-widgetBuffer, .cm-widgetBuffer:has(+ .md-box) { position: absolute; }
+  :is(.md-box, .md-fold, .md-corner) + .cm-widgetBuffer, .cm-widgetBuffer:has(+ :is(.md-box, .md-fold, .md-corner)) { position: absolute; }
   .md-tail { color: var(--al-fg-subtle); }
 
   /* Away: no room, no place to break the line, and nothing that is read out. Not quite nothing: of letters without any size Safari does not
@@ -102,6 +189,12 @@ html, body { height: 100%; }
 /* An agentloft without what this page needs. */
 .old { width: min(480px, 100% - 32px); margin: 48px auto; }
 
+@media (hover: none) {
+  #text :is(.md-fold, .md-corner button) { opacity: 1; }
+}
+@media (prefers-reduced-motion: reduce) {
+  #text .md-fold svg { transition: none; }
+}
 @media (forced-colors: active) {
   .seg button[aria-pressed='true'] { outline: 2px solid Highlight; outline-offset: -2px; }
 }

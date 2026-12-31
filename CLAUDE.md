@@ -11,9 +11,11 @@ in `docs/plans/`. It needs agentloft 0.12.0.
   `modes.js` has the modes: one compartment, `modeOf(state)` for what draws. How a mode looks is in `doc.css`, by `data-mode` on the
   editor.
 - `view/live/`: what is drawn in Live and Reading. `draw.js` is the editor's plugin: what is on the screen, where marks show, the
-  mouse held, ticking. `lines.js` reads a line (heading, list, box, quote, rule) and hangs its marks beside the words; `marks.js` has the pieces inside
-  a line. Hidden marks stay in the page (`md-off`, `md-hang`), so that the words neither move nor part; `edges.js` keeps the caret
-  and what is deleted out of the marks at the edge of a line.
+  mouse held, ticking. `lines.js` reads a line (heading, list, box, quote, rule) and hangs its marks beside the words; `marks.js` has the
+  pieces inside a line. Hidden marks stay in the page (`md-off`, `md-hang`), so that the words neither move nor part; `edges.js` keeps the caret
+  and what is deleted out of the marks at the edge of a line. `blocks.js` has code, callouts and the properties at the top, `headings.js`
+  the document's headings and what is folded, `still.js` keeps the caret's line in place when the parser comes to the text around it.
+- `view/outline.js`: the outline, a menu of the headings.
 - `backend/main.ts`: nothing to do; a plugin must have one.
 - `test/*.test.mjs`: plain functions, in Node (`testkit/node.mjs` lets a module of `view/` that imports the SDK's editor run there, and
   `stateOf` gives a parsed document). `test/page/`: the page by itself. `test/bytes/`: the "no byte changes" run.
@@ -37,6 +39,12 @@ daemon built.
 - **How much to test** (the owner's rule): while working, only the tests of the code you changed; before the commit, the page tests of the
   changed behaviour once in each engine that matters; after a small correction, only what failed or what it touches. All suites once, in
   task 12.
+- **A block is as high with the caret in it as without.** It is a box out of its lines' own boxes, never a piece in place of them; its
+  fences are always there, thin as the box's edge, and only their characters come and go (`test/page/blocks.mjs`).
+- A key costs no more in a file of 10,000 lines than in a short one (`test/page/budget.mjs`): what runs with each key looks at the screen,
+  not at the whole tree.
+- A button that asks agentloft for something (Copy, a link) must let the press bring the keys into the page when they are elsewhere: a click
+  without them does not count as one, and agentloft asks the person first.
 - Reading changes nothing but a box that the person ticks: one named exception (`ticked`) in the guard of `modes.js`. A read-only file never
   changes.
 - Plain JavaScript, its types checked from JSDoc. No build step, no dependency, no code of others, and no extensions by other plugins.

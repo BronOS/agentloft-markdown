@@ -16,6 +16,11 @@
           <button type="button" data-to="source" aria-pressed="false" title="The Markdown itself">Source</button>
           <button type="button" data-to="reading" aria-pressed="false" title="Only to read">Reading</button>
         </div>
+        <button type="button" id="outline" class="al-icon" aria-label="Outline" title="Outline" aria-haspopup="menu" aria-expanded="false"
+          popovertarget="headings">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 6h12M8 12h12M8 18h12M4 6h.01M4 12h.01M4 18h.01" /></svg>
+        </button>
+        <div id="headings" class="al-menu" popover data-place="end" role="menu" aria-label="Outline" tabindex="-1"></div>
       </div>
       <div id="text"></div>
     </main>

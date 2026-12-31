@@ -11,8 +11,8 @@ const { EditorSelection, EditorState } = sdk.state
 /** @typedef {import('./lines.js').State} State */
 
 /**
- * The edge of the line when only hidden marks are between it and `pos`, else `pos`. `other` is the other end of what is selected or deleted:
- * a piece that both are in stays as it is, so a double click takes the word alone.
+ * The edge of the line when only hidden marks are between it and `pos`, else `pos`. `other` is the other end of what is selected or
+ * deleted: a piece that both are in stays as it is, so a double click takes the word alone.
  * @param {State} state @param {number} pos @param {number} other @param {boolean} held the mouse selects, and marks do not come meanwhile
  */
 function edge(state, pos, other, held) {
@@ -21,10 +21,12 @@ function edge(state, pos, other, held) {
   const touched = (/** @type {number} */ from, /** @type {number} */ to) => state.selection.ranges.some((r) => r.from <= to && r.to >= from)
   const hidden = (/** @type {number} */ from, /** @type {number} */ to) =>
     (pos === other || other <= from || other >= to) && (!touched(from, to) || (held && pos !== other))
+  const { title, words, tail } = readLine(state, line)
+  // `[!NOTE]` stands for a name or a title: beside them one is at the title.
+  if (title !== null && pos >= title.mark && pos < title.title && hidden(line.from, line.to)) return title.title
   for (const side of /** @type {const} */ ([-1, 1])) {
     const { pos: to, within } = outside(state, pos, side, hidden)
     if (to === pos) continue
-    const { words, tail } = readLine(state, line)
     // In the middle of a line one goes beside the piece only from between the characters of its mark.
     if (within || to === (side < 0 ? words : tail)) return to
   }

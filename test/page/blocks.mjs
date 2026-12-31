@@ -1,0 +1,461 @@
+// Code, callouts, the properties at the top, folding and the outline.
+
+import { expect, test } from '../../testkit/page/test.mjs'
+
+const TEXT = `---
+status: in progress
+owner: Mara
+tags:
+  - a
+---
+# One
+
+A line before.
+
+\`\`\`ts
+const a = 1
+
+for (;;) {}
+\`\`\`
+
+> [!WARNING] Not on a *Friday*
+> The night job reads it.
+>
+> \`\`\`
+> code in it
+> \`\`\`
+> - [ ] a task
+
+> [!NOTE]
+> Without a title.
+
+- a list
+  ~~~js
+  let b
+  ~~~
+
+    four spaces
+
+Two
+===
+
+Words of two.
+
+### Three
+
+Words of three.
+
+## Four
+
+last
+`
+/** The top and the height of each line there is. */
+const lines = (doc) => doc.body.evaluate((e) => [...e.querySelectorAll(':scope > .cm-line')].map((l) => {
+  const { top, height } = l.getBoundingClientRect()
+  return [top, height]
+}))
+const put = async (doc, pos) => {
+  await doc.page.evaluate(async (p) => (await globalThis.stand.view()).dispatch({ selection: { anchor: p } }), pos)
+  await doc.drawn()
+}
+const caretLine = (doc) => doc.page.evaluate(async () => {
+  const { state } = await globalThis.stand.view()
+  return state.doc.lineAt(state.selection.main.head).number
+})
+/** Where the caret is on the screen. */
+const caretTop = (doc) => doc.page.evaluate(async () => {
+  const v = await globalThis.stand.view()
+  return v.coordsAtPos(v.state.selection.main.head)?.top ?? null
+})
+const shown = (doc) => doc.page.locator('.md-fence.md-here .md-line').allTextContents()
+const corner = (doc, line) => doc.page.locator('.md-raw-top', { hasText: line }).getByRole('button', { name: 'Copy' })
+const tall = { viewport: { width: 1000, height: 1500 } }
+
+test.describe(() => {
+  test.use(tall)
+
+  test('nothing moves when the caret goes into a block and its fences show', async ({ doc }) => {
+    await doc.open(TEXT)
+    await doc.at('last')
+    const was = await lines(doc)
+    expect(was).toHaveLength(TEXT.split('\n').length)
+    expect(await shown(doc)).toEqual([])
+    for (let at = 0; at < TEXT.length; at = TEXT.indexOf('\n', at) + 1) {
+      await put(doc, at)
+      expect(await lines(doc), TEXT.slice(at, at + 20)).toEqual(was)
+      if (TEXT.indexOf('\n', at) < 0) break
+    }
+    await doc.at('const a')
+    expect(await shown(doc)).toEqual(['```ts', '```'])
+    await doc.at('owner')
+    expect(await shown(doc)).toEqual(['---', '---'])
+    await doc.at('code in it')
+    expect(await shown(doc)).toEqual(['```', '```'])
+    await doc.at('night job')
+    expect(await shown(doc)).toEqual([])
+  })
+
+  test('the caret goes through every line of every block, up and down', async ({ doc }) => {
+    await doc.open(TEXT)
+    await doc.at('---')
+    const count = TEXT.split('\n').length
+    for (let n = 1; n < count; n++) {
+      expect(await caretLine(doc)).toBe(n)
+      await doc.press('ArrowDown')
+      await doc.drawn()
+    }
+    for (let n = count; n > 1; n--) {
+      expect(await caretLine(doc)).toBe(n)
+      await doc.press('ArrowUp')
+      await doc.drawn()
+    }
+  })
+
+  test('an edit in the middle of a block changes its text and nothing around it', async ({ doc, page }) => {
+    await doc.open(TEXT)
+    let text = TEXT
+    for (const words of ['Mara', 'const a', 'Friday', 'night', 'code in it', 'let b', 'four']) {
+      await doc.at(words)
+      const was = await lines(doc)
+      await doc.type('x')
+      text = text.replace(words, `x${words}`)
+      expect(await doc.text()).toBe(text)
+      await doc.drawn()
+      expect(await lines(doc), words).toEqual(was)
+    }
+    // A line more in the middle of the code is a line of the code.
+    await doc.at('xconst a', { after: true })
+    await doc.press('Enter')
+    await doc.type('more')
+    await expect(page.locator('.md-raw', { hasText: 'more' })).toHaveCount(1)
+  })
+})
+
+test('a block of code begins with its fence and ends with the next one, as they are typed', async ({ doc, page }) => {
+  await doc.open('a\n\nb\n\n## Heading\n')
+  await doc.at('b')
+  await doc.type('```js\n')
+  await doc.drawn()
+  // All below is in it, and one sees why.
+  await expect(page.locator('.md-heading')).toHaveCount(0)
+  await doc.at('a')
+  expect(await shown(doc)).toEqual(['```js'])
+  await doc.at('b', { after: true })
+  await doc.type('\n```')
+  await doc.drawn()
+  await expect(page.locator('.md-heading')).toHaveCount(1)
+  await doc.at('a')
+  expect(await shown(doc)).toEqual([])
+  // The fence taken away again.
+  await doc.at('```js', { select: true })
+  await doc.press('Delete')
+  await doc.drawn()
+  await doc.at('a')
+  expect(await shown(doc)).toEqual(['```'])
+  expect(await doc.text()).toBe('a\n\n\nb\n```\n\n## Heading\n')
+})
+
+test('Copy takes the code, and shows while the mouse is on the block or the caret in it', async ({ doc, page }) => {
+  await doc.open(TEXT)
+  await doc.at('A line')
+  const one = corner(doc, 'ts')
+  await expect(one).toHaveCSS('opacity', '0')
+  await page.getByText('for (;;) {}').hover()
+  await expect(one).toHaveCSS('opacity', '1')
+  await page.locator('.md-heading').first().hover()
+  await expect(one).toHaveCSS('opacity', '0')
+  await page.getByText('for (;;) {}').hover()
+  await one.click()
+  await expect(one).toHaveCount(0)
+  await expect(page.getByRole('button', { name: 'Copied' })).toBeVisible()
+  expect(await doc.calls('copy')).toEqual([['const a = 1\n\nfor (;;) {}']])
+  await expect(doc.body).toBeFocused()
+  expect(await doc.caret()).toBe(TEXT.indexOf('A line'))
+  await expect(one).toHaveCount(1)
+  await doc.at('code in it')
+  await expect(page.locator('.md-callout.md-raw-top').getByRole('button')).toHaveCSS('opacity', '1')
+  await page.locator('.md-callout.md-raw-top').getByRole('button').click()
+  // By the keyboard, in Reading.
+  await doc.mode('Reading')
+  await one.focus()
+  await expect(one).toHaveCSS('opacity', '1')
+  await page.keyboard.press('Enter')
+  expect((await doc.calls('copy')).slice(1)).toEqual([['code in it'], ['const a = 1\n\nfor (;;) {}']])
+  expect(await doc.text()).toBe(TEXT)
+})
+
+test('code has the colours of its language, and none without one', async ({ doc, page }) => {
+  await doc.open('a\n\n```ts\nconst a = 1\n```\n\n```\nplain\n```\n\n```nobody\nknows\n```\n\n    four\n')
+  const color = (words) => page.getByText(words, { exact: true }).last().evaluate((e) => getComputedStyle(e).color)
+  const base = await page.locator('.md-raw').first().evaluate((e) => getComputedStyle(e).color)
+  await expect.poll(() => color('const')).not.toBe(base)
+  for (const words of ['plain', 'knows', 'four']) expect(await color(words), words).toBe(base)
+})
+
+test('what is not copied is said so', async ({ doc, page }) => {
+  await doc.open('```\na\n```\n', { refuses: { copy: 'failed' } })
+  await page.getByRole('button', { name: 'Copy' }).click()
+  await expect(page.getByRole('button', { name: 'Not copied' })).toBeVisible()
+})
+
+test('a callout has its title or its name, and its kind in the text beside the caret', async ({ doc, page }) => {
+  await doc.open(TEXT)
+  const [warning, note] = [page.locator('.md-callout-top.md-warning'), page.locator('.md-callout-top.md-note')]
+  await expect(warning.locator('.md-title')).toHaveText('Not on a *Friday*')
+  await expect(note.locator('.md-named')).toHaveAttribute('data-name', 'Note')
+  const { x, y, width, height } = await note.boundingBox()
+  await page.mouse.click(x + 90, y + height / 2)
+  // Beside the name, and not among the letters that it stands for.
+  expect(await doc.caret()).toBe(TEXT.indexOf('[!NOTE]') + 7)
+  await expect(note.locator('.md-mark')).toHaveText('[!NOTE]')
+  await doc.type(' Now it has')
+  await doc.at('last')
+  await expect(note.locator('.md-title')).toHaveText('Now it has')
+  expect(await doc.text()).toBe(TEXT.replace('[!NOTE]', '[!NOTE] Now it has'))
+  expect(width).toBeGreaterThan(400)
+})
+
+// ── What the parser finds late ──
+
+const PART = (i) => `## Part ${i}\n\nSome words of part ${i}.\n\n\`\`\`ts\nconst n = ${i}\n\`\`\`\n\n> [!NOTE]\n> Said ${i}.\n`
+const LONG = Array.from({ length: 1000 }, (_, i) => PART(i)).join('\n')
+/** The parser has come to the end of the text. */
+const parsed = (doc) => expect.poll(() => doc.page.evaluate(async () => {
+  const { syntaxTree } = (await import('/sdk/1/editor.js')).language
+  const { state } = await globalThis.stand.view()
+  return state.doc.length - syntaxTree(state).length
+}), { timeout: 15_000 }).toBe(0)
+
+test('the caret’s line stays on its place when the parser comes to the text around it', async ({ doc, page }) => {
+  await doc.open(LONG)
+  // At once, before the parser is there: the text is not drawn yet.
+  const was = await page.evaluate(async () => {
+    const v = await globalThis.stand.view()
+    const { language, view } = await import('/sdk/1/editor.js')
+    const at = v.state.doc.toString().indexOf('Some words of part 900')
+    v.dispatch({ selection: { anchor: at }, effects: view.EditorView.scrollIntoView(at, { y: 'center' }) })
+    await globalThis.stand.drawn()
+    const drawn = v.contentDOM.querySelectorAll('.md-heading').length
+    return { read: language.syntaxTree(v.state).length, at, top: v.coordsAtPos(at).top, drawn }
+  })
+  expect(was.read).toBeLessThan(was.at)
+  expect(was.drawn).toBe(0)
+  await parsed(doc)
+  await doc.drawn()
+  expect(await page.locator('.md-heading').count()).toBeGreaterThan(1)
+  expect(Math.abs(await caretTop(doc) - was.top)).toBeLessThanOrEqual(1)
+})
+
+test('without the caret in sight the first line of the screen stays', async ({ doc, page }) => {
+  await doc.open(LONG)
+  const top = async () => page.evaluate(async () => {
+    const v = await globalThis.stand.view()
+    return v.coordsAtPos(v.state.doc.toString().indexOf('Some words of part 800')).top
+  })
+  await page.evaluate(async () => {
+    const v = await globalThis.stand.view()
+    const { EditorView } = (await import('/sdk/1/editor.js')).view
+    v.dispatch({ effects: EditorView.scrollIntoView(v.state.doc.toString().indexOf('Some words of part 800'), { y: 'start' }) })
+    await globalThis.stand.drawn()
+  })
+  const was = await top()
+  await expect(page.locator('.md-heading')).toHaveCount(0)
+  await parsed(doc)
+  await doc.drawn()
+  expect(await page.locator('.md-heading').count()).toBeGreaterThan(1)
+  expect(Math.abs(await top() - was)).toBeLessThanOrEqual(1)
+})
+
+test('a file that opens at a line stays there', async ({ doc }) => {
+  await doc.open(LONG, { line: 9003 })
+  await parsed(doc)
+  await doc.drawn()
+  expect(await caretLine(doc)).toBe(9003)
+  // A third of the way down, where the editor puts it.
+  const { y, height } = await doc.scroller.boundingBox()
+  expect(Math.abs(await caretTop(doc) - y - height / 3)).toBeLessThanOrEqual(4)
+})
+
+// ── Folding ──
+
+const fold = (doc, words) => doc.page.locator('.md-heading', { hasText: words }).getByRole('button', { name: 'Fold this part' })
+const FOLDED = '# One\n\none\n\n## Two\n\ntwo\n\n### Three\n\nthree\n\n## Four\n\nfour\n\n# Five\n\nfive\n'
+const visible = async (doc) => (await doc.body.locator(':scope > .cm-line').allTextContents()).map((t) => t.trim()).filter(Boolean)
+
+test('a heading folds what is under it, up to the next one of its level', async ({ doc, page }) => {
+  await doc.open(FOLDED)
+  await doc.at('five')
+  await expect(fold(doc, 'Two')).toHaveCSS('opacity', '0')
+  await fold(doc, 'Two').locator('..').hover()
+  await expect(fold(doc, 'Two')).toHaveCSS('opacity', '1')
+  await expect(fold(doc, 'Two')).toHaveAttribute('aria-expanded', 'true')
+  const was = await fold(doc, 'Two').boundingBox()
+  await fold(doc, 'Two').click()
+  expect(await visible(doc)).toEqual(['# One', 'one', '## Two…', '## Four', 'four', '# Five', 'five'])
+  await expect(fold(doc, 'Two')).toHaveAttribute('aria-expanded', 'false')
+  expect(await fold(doc, 'Two').boundingBox()).toEqual(was)
+  await expect(doc.body).toBeFocused()
+  // One in another, and each is as it was when the outer one is shown again.
+  await fold(doc, 'One').click()
+  expect(await visible(doc)).toEqual(['# One…', '# Five', 'five'])
+  await page.getByRole('button', { name: 'Show this part' }).click()
+  expect(await visible(doc)).toEqual(['# One', 'one', '## Two…', '## Four', 'four', '# Five', 'five'])
+  await fold(doc, 'Two').click()
+  expect(await visible(doc)).toHaveLength(10)
+  // The last part, to the end of the text.
+  await doc.at('one')
+  await fold(doc, 'Five').click()
+  expect((await visible(doc)).at(-1)).toBe('# Five…')
+  expect(await doc.text()).toBe(FOLDED)
+  expect(await doc.calls('edited')).toEqual([])
+})
+
+test('a heading with nothing under it has nothing to fold', async ({ doc }) => {
+  await doc.open('# One\n\n# Two\n\n## Three\n\na\n\n## Four\n')
+  await doc.at('a')
+  for (const [words, n] of [['One', 0], ['Two', 1], ['Three', 1], ['Four', 0]]) await expect(fold(doc, words)).toHaveCount(n)
+})
+
+test('folding by the keyboard: the part of the caret, which goes to its heading', async ({ doc, page }) => {
+  const keys = process.platform === 'darwin' ? 'Meta+Alt' : 'Control+Shift'
+  const [close, open] = [`${keys}+BracketLeft`, `${keys}+BracketRight`]
+  await doc.open(FOLDED)
+  await doc.at('three')
+  await page.keyboard.press(close)
+  expect(await visible(doc)).not.toContain('three')
+  expect(await doc.caret()).toBe(FOLDED.indexOf('Three') + 5)
+  await page.keyboard.press(open)
+  expect(await visible(doc)).toContain('three')
+  // Where there is no caret Tab goes to the button.
+  await doc.mode('Reading')
+  await fold(doc, 'Two').focus()
+  await page.keyboard.press('Enter')
+  expect(await visible(doc)).not.toContain('two')
+  await expect(fold(doc, 'Two')).toBeFocused()
+})
+
+test('who types in a folded part, finds something in it or goes to a line of it sees it', async ({ doc, page }) => {
+  await doc.open(FOLDED)
+  const two = () => page.evaluate(() => [...document.querySelectorAll('.cm-line')].some((e) => e.textContent === 'two'))
+  const folds = async () => {
+    await doc.at('five')
+    if (await two()) await fold(doc, 'Two').click()
+    expect(await two()).toBe(false)
+  }
+  await folds()
+  await doc.press('Mod+f')
+  await doc.type('three')
+  await doc.press('Enter')
+  expect(await two()).toBe(true)
+  await doc.press('Escape')
+  await folds()
+  // On the heading itself one types, and it stays folded; a new line after it is seen.
+  await doc.at('Two', { after: true })
+  await doc.type(' more')
+  expect(await two()).toBe(false)
+  await doc.press('Enter')
+  expect(await two()).toBe(true)
+  await doc.type('x')
+  expect(await doc.text()).toBe(FOLDED.replace('## Two', '## Two more\nx'))
+  await doc.press('Mod+z', 'Mod+z')
+  await folds()
+  // Past its end by the arrow, and there one types.
+  await doc.at('## Two', { after: true })
+  await doc.press('End', 'ArrowRight')
+  await doc.type('y')
+  expect(await two()).toBe(true)
+  await doc.press('Mod+z')
+  await folds()
+  // It is no heading any more.
+  await doc.at('## Two')
+  await doc.press('Delete', 'Delete')
+  expect(await two()).toBe(true)
+})
+
+test('what is folded stays so in Source and back, and when another program writes in it', async ({ doc }) => {
+  await doc.open(FOLDED)
+  await doc.at('five')
+  await fold(doc, 'Two').click()
+  await doc.mode('Source')
+  expect(await visible(doc)).toContain('two')
+  await doc.mode('Live')
+  expect(await visible(doc)).not.toContain('two')
+  await doc.disk(FOLDED.replace('two\n', 'two\n\n#### New\n\nnew\n').replace('# One', 'zero\n\n# One'))
+  await doc.drawn()
+  expect(await visible(doc)).toEqual(['zero', '# One', 'one', '## Two…', '## Four', 'four', '# Five', 'five'])
+  // Its part ends earlier now.
+  await doc.disk(FOLDED.replace('### Three', '## Three'))
+  await doc.drawn()
+  expect(await visible(doc)).toEqual(['# One', 'one', '## Two…', '## Three', 'three', '## Four', 'four', '# Five', 'five'])
+})
+
+// ── The outline ──
+
+const opener = (doc) => doc.page.getByRole('button', { name: 'Outline' })
+const menu = (doc) => doc.page.getByRole('menu', { name: 'Outline' })
+const marked = (doc) => menu(doc).locator('[aria-current=true]')
+
+test('the outline goes to a heading by the keyboard, and marks the one in sight', async ({ doc, page }) => {
+  await doc.open(LONG.replace('## Part 0\n', '# The *plan*\n\n## Part 0\n'))
+  await opener(doc).focus()
+  await page.keyboard.press('Enter')
+  await expect(menu(doc)).toBeVisible()
+  await expect(menu(doc).getByRole('menuitem')).toHaveCount(1001)
+  await expect(marked(doc)).toHaveText('The plan')
+  await expect(marked(doc)).toBeFocused()
+  await page.keyboard.press('ArrowUp')
+  await expect(menu(doc).getByRole('menuitem', { name: 'Part 999' })).toBeFocused()
+  await page.keyboard.press('ArrowDown')
+  for (let i = 0; i < 4; i++) await page.keyboard.press('ArrowDown')
+  await page.keyboard.press('Enter')
+  await expect(menu(doc)).toBeHidden()
+  await expect(doc.body).toBeFocused()
+  await doc.drawn()
+  expect(await doc.caret()).toBe((await doc.text()).indexOf('Part 3\n'))
+  // Below the switch.
+  const heading = await page.locator('.md-heading.md-here').boundingBox()
+  const tools = await page.locator('#tools').boundingBox()
+  expect(heading.y).toBeGreaterThanOrEqual(tools.y + tools.height - 20)
+  expect(heading.y).toBeLessThan(120)
+  await opener(doc).focus()
+  await page.keyboard.press('Enter')
+  await expect(marked(doc)).toHaveText('Part 3')
+  // Esc closes it, and the keys are where they were.
+  await page.keyboard.press('Escape')
+  await expect(menu(doc)).toBeHidden()
+  await expect(opener(doc)).toBeFocused()
+  // One reads on, and the caret stays behind.
+  await doc.scrollTo(20_000)
+  await opener(doc).click()
+  const first = await page.evaluate(async () => {
+    const v = await globalThis.stand.view()
+    const all = [...v.contentDOM.querySelectorAll('.md-heading')]
+    return all.findLast((h) => h.getBoundingClientRect().top < 60)?.textContent ?? null
+  })
+  await expect(marked(doc)).toHaveCount(1)
+  if (first !== null) expect(first).toContain(await marked(doc).textContent())
+  await page.mouse.click(300, 400)
+  await expect(menu(doc)).toBeHidden()
+})
+
+test('the outline goes into a folded part, and stands still for Reading; Source has none', async ({ doc, page }) => {
+  await doc.open(FOLDED)
+  await doc.at('five')
+  await fold(doc, 'One').click()
+  await doc.mode('Reading')
+  await opener(doc).click()
+  await menu(doc).getByRole('menuitem', { name: 'Three' }).click()
+  expect(await visible(doc)).toContain('three')
+  await opener(doc).click()
+  await expect(marked(doc)).toHaveText('Three')
+  await opener(doc).click()
+  await expect(menu(doc)).toBeHidden()
+  await doc.mode('Source')
+  await expect(opener(doc)).toBeDisabled()
+  expect(await doc.text()).toBe(FOLDED)
+  await doc.open('no headings')
+  await opener(doc).click()
+  await expect(menu(doc)).toContainText('No headings yet')
+  await page.keyboard.press('Escape')
+  await expect(menu(doc)).toBeHidden()
+})

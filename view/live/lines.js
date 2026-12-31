@@ -2,6 +2,7 @@
 // flow of the text, both when they are seen and when they are not: so the words stand where they stand.
 
 import * as sdk from '/sdk/1/editor.js'
+import { calloutOf, Corner, isPlain, PAD, RAW, rawLine } from './blocks.js'
 
 const { countColumn } = sdk.state
 const { Decoration, WidgetType } = sdk.view
@@ -17,9 +18,6 @@ const { syntaxTree } = sdk.language
 /** How far a list moves its words to the right, in pixels, and a quote. */
 export const ITEM = 24
 export const QUOTE = 19
-
-/** Blocks that are not prose: their lines are shown as they are. */
-export const RAW = new Set(['FencedCode', 'CodeBlock', 'HTMLBlock', 'CommentBlock', 'ProcessingInstructionBlock', 'Table'])
 
 /**
  * A mark at the start of a line. It ends where the words begin that stand `at` pixels from the text's edge.
@@ -43,6 +41,10 @@ export const RAW = new Set(['FencedCode', 'CodeBlock', 'HTMLBlock', 'CommentBloc
  * @property {number} from the lines whose marks show together: this one, or a heading of several
  * @property {number} to
  * @property {boolean} rtl
+ * @property {import('./blocks.js').Raw | null} raw the block that this line is a part of, when its kind is `raw`
+ * @property {{ kind: string, first: boolean, last: boolean, at: number } | null} callout the box that this line is in, `at` pixels from the
+ *   edge: the outermost one, those in it are quotes
+ * @property {import('./blocks.js').Callout | null} title this line begins a callout
  */
 
 /** Words that begin in a script written from right to left. */
@@ -82,7 +84,7 @@ export function readLine(state, line) {
   /** @type {Read} */
   const read = {
     kind: /\S/.test(text) ? 'text' : 'blank', level: 0, marks: [], words: line.from, indent: 0, bars: [], box: -1, done: false,
-    tail: line.to, from: line.from, to: line.to, rtl: false,
+    tail: line.to, from: line.from, to: line.to, rtl: false, raw: null, callout: null, title: null,
   }
   // The quotes and the items that this line is in, from the outside in, and what it is in there.
   /** @type {Node[]} */
@@ -109,14 +111,18 @@ export function readLine(state, line) {
   for (const n of inside) {
     const start = at
     if (n.name === 'Blockquote') {
-      read.bars.push(read.indent)
+      const callout = calloutOf(state, n)
+      const box = callout !== null && read.callout === null
+      if (callout !== null && n.from >= line.from) read.title = callout
+      if (callout !== null && box) read.callout = { kind: callout.kind, first: n.from >= line.from, last: n.to <= line.to, at: read.indent }
+      else read.bars.push(read.indent)
       // A line may go on with a quote without its mark.
       if (text[at + space()] === '>') {
         at += space() + 1
         if (/[ \t]/.test(text[at] ?? '')) at++
         read.marks.push({ kind: 'quote', from: line.from + start, to: line.from + at, at: read.indent })
       }
-      read.indent += QUOTE
+      read.indent += box ? PAD : QUOTE
       continue
     }
     if (n.from < line.from) {
@@ -152,7 +158,7 @@ export function readLine(state, line) {
   if (of !== null) asBlock(state, line, of, read, at)
   const last = read.marks.at(-1)
   if (last !== undefined) read.words = last.to
-  if (read.kind !== 'raw') read.rtl = RTL.test(state.sliceDoc(read.words, line.to))
+  if (read.kind !== 'raw') read.rtl = RTL.test(state.sliceDoc(read.title?.title ?? read.words, line.to))
   return read
 }
 
@@ -162,7 +168,10 @@ export function readLine(state, line) {
  */
 function asBlock(state, line, block, read, at) {
   const { text } = line
-  if (RAW.has(block.name)) read.kind = 'raw'
+  if (RAW.has(block.name)) {
+    read.kind = 'raw'
+    read.raw = rawLine(state, line, block)
+  }
   else if (block.name === 'HorizontalRule') read.kind = 'rule'
   else if (block.name.startsWith('ATX')) {
     const mark = /^[ \t]*(#{1,6})[ \t]+/.exec(text.slice(at))
@@ -248,17 +257,31 @@ export class Box extends WidgetType {
 export function drawLine(state, line, touched, tick) {
   const read = readLine(state, line)
   const on = touched(read.from, read.to)
-  const { kind, indent } = read
+  const { kind, indent, raw, callout, title } = read
   /** @type {Drawn[]} */
   const out = []
   const names = [`md-${kind}`]
   if (kind === 'heading') names.push(`md-h${Math.min(read.level, 4)}`)
   if (read.bars.length > 0) names.push('md-quote')
   if (read.done && kind === 'text') names.push('md-done')
-  if (on) names.push('md-here')
+  if (raw !== null) {
+    names.push(...['fence', 'beside'].filter((is) => raw[/** @type {'fence'} */ (is)]).map((is) => `md-${is}`))
+    if (raw.first) names.push('md-raw-top')
+    if (raw.last) names.push('md-raw-end')
+    if (isPlain(state, line)) names.push('md-plain')
+  }
+  if (callout !== null) {
+    names.push('md-callout', `md-${callout.kind}`)
+    if (callout.first) names.push('md-callout-top')
+    if (callout.last) names.push('md-callout-end')
+  }
+  // The fences of a block show with the caret anywhere in it.
+  if (raw === null ? on : touched(raw.from, raw.to) || !raw.closed) names.push('md-here')
   const side = read.rtl ? 'right' : 'left'
   const style = [
-    indent > 0 ? `--in: ${indent}px` : '',
+    indent > 0 || raw !== null ? `--in: ${indent + (raw === null ? 0 : PAD)}px` : '',
+    callout !== null && callout.at > 0 ? `--callout: ${callout.at}px` : '',
+    raw !== null && indent > 0 ? `--raw: ${indent}px` : '',
     read.bars.length > 0 ? `background-image: ${read.bars.map(() => 'var(--bar)').join(', ')}` : '',
     read.bars.length > 0 ? `background-position: ${read.bars.map((x) => `${side} calc(var(--before) + ${x}px) top 0`).join(', ')}` : '',
   ].filter(Boolean).join('; ')
@@ -286,8 +309,20 @@ export function drawLine(state, line, touched, tick) {
       } else hang(m.from, m.to, m.at, m.kind === 'number' ? 'md-item md-seen' : m.kind === 'item' ? 'md-item md-dot' : '')
     }
   }
+  if (title !== null) {
+    if (on) out.push(Decoration.mark({ class: 'md-mark' }).range(title.mark, title.title))
+    else {
+      const named = title.title < line.to ? {} : { 'data-name': title.name }
+      const names = title.title < line.to ? 'md-off' : 'md-off md-named'
+      out.push(Decoration.mark({ class: names, attributes: named }).range(title.mark, title.title))
+    }
+    if (title.title < line.to) out.push(Decoration.mark({ class: `md-title md-${title.kind}` }).range(title.title, line.to))
+  }
+  if (raw?.first && raw.language !== null) {
+    out.push(Decoration.widget({ widget: new Corner(raw.language, readLine), side: -1 }).range(line.from))
+  }
   if (read.tail < line.to) out.push(Decoration.mark({ class: on ? 'md-tail' : 'md-off' }).range(read.tail, line.to))
-  if ((kind === 'rule' || kind === 'under') && read.words < line.to) {
+  if ((kind === 'rule' || kind === 'under' || raw?.fence) && read.words < line.to) {
     out.push(Decoration.mark({ class: 'md-line' }).range(read.words, line.to))
   }
   return out

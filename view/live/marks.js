@@ -2,7 +2,8 @@
 // the piece.
 
 import * as sdk from '/sdk/1/editor.js'
-import { propertiesEnd, RAW } from './lines.js'
+import { RAW } from './blocks.js'
+import { propertiesEnd } from './lines.js'
 
 const { Decoration } = sdk.view
 const { syntaxTree } = sdk.language

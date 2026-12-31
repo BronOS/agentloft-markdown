@@ -151,6 +151,14 @@ const stand = {
     await new Promise((r) => setTimeout(r))
     await measured()
   },
+  /** The parser reads the text to its end now, and what it finds is drawn. By itself it stops early on a busy computer, and long before the
+   * end of a long text. */
+  async parsed() {
+    const v = await stand.view()
+    const { forceParsing } = (await sdk).language
+    if (!forceParsing(v, v.state.doc.length, 15_000)) throw new Error('the text is too long for the parser')
+    await stand.drawn()
+  },
   /** Scrolls from the top to the end, a screen at a time, each one drawn. */
   async through() {
     const { scrollDOM } = await stand.view()

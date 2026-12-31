@@ -70,7 +70,10 @@ test('the arrows up and down go to the end of a line that ends with a piece, and
 })
 
 test('the arrows pass over no line, whatever it begins and ends with', async ({ doc, page }) => {
-  const lines = ['# *One*', '**two**', '[three](u) **x**', '- **four**', '> *five*', '```', 'code', '```', '**six**', '## **seven**', '`eight`', '**nine**']
+  const lines = [
+    '# *One*', '**two**', '[three](u) **x**', '- **four**', '> *five*', '```', 'code', '```', '**six**', '## **seven**',
+    '`eight`', '**nine**',
+  ]
   await doc.open(lines.join('\n'))
   const line = () => page.evaluate(async () => {
     const { state } = await globalThis.stand.view()

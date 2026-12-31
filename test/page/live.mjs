@@ -48,6 +48,8 @@ test('the words of a line do not move when its marks come', async ({ doc }) => {
     // The caret begins at the top, away from the line.
     await doc.open(text)
     await doc.at('after')
+    // What is measured is drawn already.
+    await doc.parsed()
     const was = await places(doc)
     const [first, last] = [text.indexOf(line), text.indexOf(line) + line.length]
     for (const at of new Set([first, first + 1, last])) {

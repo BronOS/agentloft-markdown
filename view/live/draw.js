@@ -2,9 +2,12 @@
 // a box that the person ticks.
 
 import * as sdk from '/sdk/1/editor.js'
+import { corners, drawProperty } from './blocks.js'
+import { drawFold, folding, isAway } from './headings.js'
 import { drawLine, isTicked, propertiesEnd, readLine, tickAt } from './lines.js'
 import { atEdges } from './edges.js'
 import { drawMarks } from './marks.js'
+import { still } from './still.js'
 
 const { Annotation, EditorSelection, Facet, Prec, StateEffect } = sdk.state
 const { Decoration, EditorView, ViewPlugin, keymap } = sdk.view
@@ -48,8 +51,12 @@ export function drawn(state, parts, shown) {
   for (const { from, to } of parts) {
     for (let at = doc.lineAt(from).from; at <= to;) {
       const line = doc.lineAt(at)
-      const raw = () => [Decoration.line({ class: 'md-raw' }).range(line.from)]
-      out.push(...attempt('a line', line.from < top ? raw : () => drawLine(state, line, touched, canTick(state) ? tick : null)))
+      if (line.from < top) out.push(...attempt('a property', () => drawProperty(line, top, touched)))
+      // What is folded has no line of its own on the screen: its last one would give its look to the heading's.
+      else if (!isAway(state, line.from)) {
+        out.push(...attempt('a line', () => drawLine(state, line, touched, canTick(state) ? tick : null)))
+        out.push(...attempt('the button to fold', () => drawFold(state, line.from)))
+      }
       at = line.to + 1
     }
     out.push(...drawMarks(state, from, to, touched, attempt))
@@ -215,6 +222,9 @@ export const drawnText = [
   Prec.lowest(drawing),
   wordOfFirst,
   atEdges,
+  corners,
+  folding,
+  still,
   EditorView.perLineTextDirection.of(true),
   keymap.of([{ key: 'Mod-Enter', run: tickLines }]),
 ]

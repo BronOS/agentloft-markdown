@@ -4,6 +4,7 @@
 import { view } from '/sdk/1/view.js'
 // As a namespace: see `modes.js`.
 import * as sdk from '/sdk/1/editor.js'
+import { outline } from './outline.js'
 import { begin, modes, next, other, showAs } from './modes.js'
 
 /** @typedef {import('./modes.js').Mode} Mode */
@@ -11,6 +12,7 @@ import { begin, modes, next, other, showAs } from './modes.js'
 const page = /** @type {HTMLElement} */ (document.getElementById('page'))
 const tools = /** @type {HTMLElement} */ (document.getElementById('tools'))
 const text = /** @type {HTMLElement} */ (document.getElementById('text'))
+const heads = /** @type {HTMLButtonElement} */ (document.getElementById('outline'))
 const switches = /** @type {HTMLElement[]} */ ([...tools.querySelectorAll('[data-to]')])
 // As CodeMirror tells it, whose keys these stand beside.
 const mac = /Mac|iP(hone|[oa]d)/.test(navigator.platform)
@@ -50,6 +52,7 @@ function open() {
   let now = begin(file.kept)
   const press = () => {
     for (const b of switches) b.setAttribute('aria-pressed', String(b.dataset.to === now.mode))
+    heads.disabled = now.mode === 'source'
   }
   const editor = sdk.createEditor(text, { file, lineNumbers: false, extensions: [modes(now.mode, file.readOnly), belowPanels] })
 
@@ -81,6 +84,7 @@ function open() {
     e.stopPropagation()
     if (!e.repeat) show(other(now))
   }, { capture: true })
+  outline(heads, /** @type {HTMLElement} */ (document.getElementById('headings')), editor.view)
   press()
   tools.hidden = false
 }
