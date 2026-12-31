@@ -142,6 +142,11 @@ test('a row and a column take their notes along in agentloft’s list too, and a
   const p = await plan(page)
   await cell(page, 1, 1).click()
   await note(page, cell(page, 1, 1), 'one second', 'Longer')
+  // The bar for bold and the like comes back with the keys, and lies over the row below while something is selected.
+  const bar = shown(page).getByRole('toolbar', { name: 'Format the selected text' })
+  await expect(bar).toBeVisible()
+  await page.keyboard.press('ArrowRight')
+  await expect(bar).toBeHidden()
   await note(page, cell(page, 2, 1), 'an hour', 'Shorter')
   const lines = list(page).locator('.ln')
   await expect(lines).toHaveText(['Line 9', 'Line 10'])
