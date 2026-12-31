@@ -13,6 +13,9 @@ const { ViewPlugin } = sdk.view
 /** @typedef {import('./drawn.js').Part} Part */
 /** One end of what is selected. `edge`: on that side its cell shows no more. @typedef {{ pos: number, cell?: Cell, edge?: boolean }} End */
 
+/** What the browser selects: where it began and where it goes to. `up`: back towards the top. */
+/** @typedef {{ ends: [Node, number, Node, number], up: boolean }} Shown */
+
 /** The browser shows this selection already. */
 export const byHand = Annotation.define()
 
@@ -38,8 +41,8 @@ class Picked {
     this.ends = new AbortController()
     /** The last press was in such a table. What begins in the text is the editor's own. */
     this.mine = false
-    /** The two ends on the page, before it is drawn anew. @type {Node[]} */
-    this.held = []
+    /** What the browser selects, before the page is drawn anew. @type {Shown | null} */
+    this.held = null
     const { signal } = this.ends
     view.contentDOM.addEventListener('pointerdown', (e) => {
       this.mine = !canType(view.state) && e.target instanceof Node && around(e.target, '.md-table') !== null
@@ -52,8 +55,29 @@ class Picked {
   }
 
   update() {
+    this.held = this.mine ? this.shown() : null
+  }
+
+  /**
+   * The document's selection is what CodeMirror itself read on the page. It does so in any frame, before the browser says that something
+   * else is selected and also after `follow` has heard of it, and takes every place in a table for the table's start.
+   */
+  roughly() {
+    const { view } = this
     const now = this.mine ? getSelection() : null
-    this.held = now?.isCollapsed === false && now.anchorNode && now.focusNode ? [now.anchorNode, now.focusNode] : []
+    if (!now?.anchorNode || !now.focusNode) return false
+    if (!view.contentDOM.contains(now.anchorNode) || !view.contentDOM.contains(now.focusNode)) return false
+    const { anchor, head } = view.state.selection.main
+    return anchor === view.posAtDOM(now.anchorNode, now.anchorOffset) && head === view.posAtDOM(now.focusNode, now.focusOffset)
+  }
+
+  /** What the browser selects. @returns {Shown | null} */
+  shown() {
+    const now = getSelection()
+    if (now === null || now.isCollapsed || now.anchorNode === null || now.focusNode === null) return null
+    const { startContainer, startOffset } = now.getRangeAt(0)
+    const up = startContainer === now.focusNode && startOffset === now.focusOffset
+    return { ends: [now.anchorNode, now.anchorOffset, now.focusNode, now.focusOffset], up }
   }
 
   /** The document selects what the browser does. */
@@ -127,14 +151,23 @@ class Picked {
     return { pos: (first ? found?.to : found?.from) ?? view.posAtDOM(table) }
   }
 
-  /** What was selected is still so when its cells were drawn anew: the note that one begins to write does that. */
+  /**
+   * What was selected is still so when its cells or lines were drawn anew: the note that one begins to write does that. The browser loses
+   * an end also when its piece of a line was only taken out and put back.
+   */
   stay() {
     const { held, view } = this
-    this.held = []
-    if (held.every((n) => n.isConnected)) return
+    this.held = null
+    const now = held && this.shown()
+    if (held === null || (now !== null && held.ends.every((x, i) => x === now.ends[i]))) {
+      if (this.roughly()) this.follow()
+      return
+    }
     const { from, to, empty } = view.state.selection.main
     const [a, b] = [this.spot(from, true), this.spot(to, false)]
-    if (!empty && a !== null && b !== null) getSelection()?.setBaseAndExtent(...a, ...b)
+    if (empty || a === null || b === null) return
+    // The end that the mouse may still move stays the one it moves.
+    getSelection()?.setBaseAndExtent(...(held.up ? b : a), ...(held.up ? a : b))
   }
 
   /** Where a place of the document is on the page. @param {number} pos @param {boolean} first @returns {[Node, number] | null} */

@@ -68,6 +68,9 @@ const drag = async (doc, a, b) => {
   await doc.page.mouse.down()
   await doc.page.mouse.move((a.x + b.x) / 2, (a.y + b.y) / 2, { steps: 3 })
   await doc.page.mouse.move(b.x, b.y, { steps: 3 })
+  // A hand lets go of the button frames after its last move, and in each of them the editor looks at what the browser selects.
+  await doc.page.evaluate(() => new Promise((r) => requestAnimationFrame(() => r(undefined))))
+  await doc.drawn()
   await doc.page.mouse.up()
 }
 
@@ -413,6 +416,34 @@ for (const [where, given, mode] of [['Reading', {}, 'Reading'], ['a read-only fi
     expect(await doc.edited()).toBe(null)
   })
 }
+
+test('what is selected from a table into the text stays so when a note is drawn at its end', async ({ doc }) => {
+  await doc.open(DOC)
+  await doc.notes([])
+  await doc.mode('Reading')
+  const text = doc.page.locator('.cm-line', { hasText: 'Text in' })
+  const end = doc.page.locator('.cm-line', { hasText: 'The end' })
+  for (const [from, line, words, last, quote] of [
+    // Down and up, with the note on all of the line and on a part of it: each time the line is made of other pieces.
+    ['days', end, 'The', true, /^days \|[^]*\nThe$/], ['days', text, 'in', false, /^in part two[^]*\| 2$/],
+  ]) {
+    // A press on what is selected would take hold of it.
+    await cell(doc, 1, 0).click()
+    await expect.poll(() => selected(doc)).toBe(null)
+    await drag(doc, await spot(cell(doc, 2, 1), from), await spot(line, words, last))
+    await expect.poll(() => selected(doc)).toMatch(quote)
+    const [caret, shown] = [await doc.caret(), await native(doc)]
+    for (const on of [await line.textContent(), words]) {
+      await doc.notes([note(1, on)])
+      await isMarked(line, [on])
+      await doc.drawn()
+      expect(await native(doc)).toBe(shown)
+      expect(await doc.caret()).toEqual(caret)
+      expect(await selected(doc)).toMatch(quote)
+      await doc.notes([])
+    }
+  }
+})
 
 test('notes are seen in Reading and in Source, and stay when the mode changes', async ({ doc }) => {
   await doc.open(DOC)
