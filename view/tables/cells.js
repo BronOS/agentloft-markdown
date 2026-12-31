@@ -358,10 +358,12 @@ class Cells {
     }
     const event = trs.map((tr) => tr.annotation(Transaction.userEvent)).find(Boolean)
     const look = trs.map((tr) => tr.annotation(formatted)).find(Boolean)
+    const alone = trs.some((tr) => tr.annotation(isolateHistory) === 'full')
     view.dispatch({
       changes,
       selection: { anchor: from + anchor, head: from + head },
-      annotations: [fromCell.of({ from, to: from + text.length }), ...(look ? [formatted.of(look), isolateHistory.of('full')] : [])],
+      annotations: [fromCell.of({ from, to: from + text.length }), ...(look ? [formatted.of(look)] : []),
+        ...(alone ? [isolateHistory.of('full')] : [])],
       ...(event && typed ? { userEvent: event } : {}),
     })
     if (this.now !== on) return

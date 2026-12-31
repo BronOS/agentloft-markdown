@@ -63,6 +63,8 @@ class Bar {
     this.view = view
     /** The mouse still selects. */
     this.held = false
+    /** @type {{ state: import('/sdk/1/editor.js').state.EditorState, looks: ReturnType<typeof looksOf> } | undefined} */
+    this.known = undefined
     this.ends = new AbortController()
     const { signal } = this.ends
     this.dom = document.createElement('div')
@@ -147,7 +149,7 @@ class Bar {
     const cell = keysIn(view)
     if (empty || this.held || !canType(state) || (cell === undefined && !dom.contains(document.activeElement))) return null
     if (view.composing || cell?.ed.composing) return null
-    const looks = to - from > LONG ? { on: new Set(), link: false } : looksOf(state)
+    const looks = to - from > LONG ? { on: new Set(), link: false } : this.looksOf(state)
     if (looks === null) return null
     const of = this.box(from, to, cell)
     const text = view.scrollDOM.getBoundingClientRect()
@@ -162,6 +164,15 @@ class Bar {
     const size = { width: dom.offsetWidth, height: dom.offsetHeight }
     dom.hidden = hidden
     return { ...spotFor(seen, size, room, taken), looks }
+  }
+
+  /**
+   * Once for each state: a place on the screen is looked for much more often.
+   * @param {import('/sdk/1/editor.js').state.EditorState} state
+   */
+  looksOf(state) {
+    if (this.known?.state !== state) this.known = { state, looks: looksOf(state) }
+    return this.known.looks
   }
 
   /**

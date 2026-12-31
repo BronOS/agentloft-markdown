@@ -1,7 +1,8 @@
 // Bold, italic, strikethrough, code and links on what is selected, as plain functions: a text in, changes out. A selection is taken
 // apart into the words of its lines, each of which gets marks of its own: marks hold no further than their paragraph, and what begins a
 // line (a list's `-`, a `>`) stays before them. What is formatted already goes into the new piece, so no marks stand in marks of their
-// kind. `press` does it in an editor. What one press did the same press takes back, byte for byte, when nothing else happened since.
+// kind. What comes of it is asked of the parser before it is done: each letter has to be there, in the looks that were asked for, and
+// where no marks can do that nothing changes. `press` does it in an editor. What one press did the same press takes back, byte for byte.
 
 import * as sdk from '/sdk/1/editor.js'
 import { propertiesEnd, readLine } from './live/lines.js'
@@ -74,17 +75,37 @@ function escaped({ doc }, pos) {
   return (/\\*$/.exec(line.text.slice(0, pos - line.from))?.[0].length ?? 0) % 2 === 1
 }
 
+/** The rows of the tables that were asked for, by where their lines start: a table is read once and not for each of its rows. */
+/** @type {WeakMap<import('/sdk/1/editor.js').common.Tree, Map<number, import('./tables/edits.js').Row | null>>} */
+const rowsOf = new WeakMap()
+/** @param {State} state @param {number} start */
+function rowOn(state, start) {
+  const tree = syntaxTree(state)
+  /** @type {Map<number, import('./tables/edits.js').Row | null>} */
+  const known = rowsOf.get(tree) ?? new Map()
+  rowsOf.set(tree, known)
+  if (!known.has(start)) {
+    const table = tableAt(state, start)
+    for (const row of table === null ? [] : [table.rule, ...table.rows]) known.set(row.start, row === table?.rule ? null : row)
+  }
+  return known.get(start) ?? null
+}
+
+/** An item or a heading that has no words yet, only its mark and the space that makes it one. */
+const BEGUN = /^[\s>]*(?:(?:[-+*]|#{1,6})[ \t])+(?=[ \t]*$)/
+
 /**
  * The parts of a line that have words to format: none in code, a rule or the properties. Of a table's row its cells.
  * @param {State} state @param {Line} line @returns {Part[]}
  */
 function proseOf(state, line) {
-  // Signs alone are a list, a rule or a heading to be, whatever the parser takes them for now.
-  if (line.from < propertiesEnd(state) || (line.length > 0 && /^[-+*=_~`#>\s]*$/.test(line.text) && /[-+*=_~`#]/.test(line.text))) return []
+  if (line.from < propertiesEnd(state)) return []
   const read = readLine(state, line)
-  if (read.kind === 'raw') {
-    const row = tableAt(state, line.from)?.rows.find((r) => r.start === line.from)
-    return row?.cells.map(({ start, end }) => ({ from: start, to: end })) ?? []
+  if (read.kind === 'raw') return rowOn(state, line.from)?.cells.map(({ start, end }) => ({ from: start, to: end })) ?? []
+  // Signs alone are a list, a rule or a heading to be, whatever the parser takes them for now.
+  if (/^[-+*=_~`#>\s]*$/.test(line.text) && /[-+*=_~`#]/.test(line.text)) {
+    const begun = read.kind === 'rule' ? null : BEGUN.exec(line.text)
+    return begun === null ? [] : [{ from: line.from + begun[0].length, to: line.to }]
   }
   if (read.kind === 'blank') return [{ from: line.from + (/^[\s>]*/.exec(line.text)?.[0].length ?? 0), to: line.to }]
   if (read.kind !== 'text' && read.kind !== 'heading') return []
@@ -200,6 +221,13 @@ function fitting(state, mark, from, to) {
   return mark.startsWith('_') && /[\p{L}\p{N}_]/u.test(beside) ? '*'.repeat(mark.length) : mark
 }
 
+/** Marks for code that may have backticks in it. @param {string} text @returns {[string, string]} */
+function fences(text) {
+  const fence = '`'.repeat(Math.max(0, ...(text.match(/`+/g) ?? []).map((s) => s.length)) + 1)
+  const room = /^`|`$/.test(text) ? ' ' : ''
+  return [fence + room, room + fence]
+}
+
 /**
  * Every part gets marks, with the pieces of the same kind that it touches in one with it.
  * @param {State} state @param {Part[]} parts @param {Kind} kind @param {string} mark
@@ -237,9 +265,7 @@ function putOn(state, parts, kind, mark) {
       for (const p of inside.toReversed()) {
         text = text.slice(0, p.from - from) + text.slice(p.a - from, p.b - from) + text.slice(p.to - from)
       }
-      const fence = '`'.repeat(Math.max(0, ...(text.match(/`+/g) ?? []).map((s) => s.length)) + 1)
-      const room = /^`|`$/.test(text) ? ' ' : ''
-      ;[open, close] = [fence + room, room + fence]
+      ;[open, close] = fences(text)
     }
     marks.add(from, open)
     marks.add(to, close)
@@ -285,59 +311,147 @@ function takeOff(state, parts, kind) {
   return marks.changes(state)
 }
 
-/** What one reads there: all but the marks. @param {State} state @param {number} from @param {number} to */
-function readable(state, from, to) {
-  const marks = piecesOf(state, from, to).flatMap(({ a, b, ...p }) => (a < 0 ? [] : [{ from: p.from, to: a }, { from: b, to: p.to }]))
-  let [out, last] = ['', from]
-  for (const m of marks.toSorted((x, y) => x.from - y.from)) {
-    out += state.sliceDoc(last, Math.max(last, m.from))
-    last = Math.max(last, m.to)
+// ── What comes of it ──
+
+/** What a letter can be in, each a bit: looks, and blocks that a mark at the start of a line could begin or end. */
+const IN = ['StrongEmphasis', 'Emphasis', 'Strikethrough', 'InlineCode', 'Link', 'Subscript', 'Superscript', 'Image', 'URL', 'Autolink',
+  'HTMLTag', 'FencedCode', 'CodeBlock', 'HTMLBlock', 'CommentBlock', 'HorizontalRule', 'ATXHeading', 'SetextHeading', 'BulletList',
+  'OrderedList', 'ListItem', 'ListMark', 'Blockquote', 'QuoteMark', 'Table']
+const bitOf = (/** @type {string} */ name) => {
+  const at = IN.indexOf(name.replace(/\d$/, ''))
+  return at < 0 ? 0 : 1 << at
+}
+/** Of these blocks each is read by itself: a mark in it pairs with none outside. */
+const PARAGRAPH = /^(?:Paragraph|(?:ATX|Setext)Heading\d|Table)$/
+
+/** The lines that these parts are in, with all of their paragraphs. @param {State} state @param {Part[]} parts @returns {Part} */
+function linesOf(state, parts) {
+  let [from, to] = [Math.min(...parts.map((p) => p.from)), Math.max(...parts.map((p) => p.to))]
+  for (const [pos, side] of /** @type {[number, 1 | -1][]} */ ([[from, 1], [to, -1]])) {
+    for (let n = /** @type {Node | null} */ (syntaxTree(state).resolveInner(pos, side)); n !== null; n = n.parent) {
+      if (PARAGRAPH.test(n.name)) [from, to] = [Math.min(from, n.from), Math.max(to, n.to)]
+    }
   }
-  return out + state.sliceDoc(last, to)
+  return { from: state.doc.lineAt(from).from, to: state.doc.lineAt(to).to }
 }
 
 /**
- * Whether the marks are marks after these changes, and one reads the same.
- * @param {State} state @param {Part[]} parts @param {Change[]} changes
+ * Each letter that one reads, with its place and what it is in; marks are none, nor are spaces.
+ * @param {State} state @param {Part} lines @returns {{ sign: string, at: number, is: number }[]}
  */
-function reads(state, parts, changes) {
-  const from = state.doc.lineAt(Math.min(...parts.map((p) => p.from))).from
-  const { to } = state.doc.lineAt(Math.max(...parts.map((p) => p.to)))
-  const then = state.update({ changes, filter: false })
-  const end = then.changes.mapPos(to, 1)
-  const next = parsedTo(then.state, end)
-  return next === null || readable(next, from, end) === readable(state, from, to)
+function lettersOf(state, { from, to }) {
+  const [is, mark] = [new Uint32Array(to - from), new Uint8Array(to - from)]
+  syntaxTree(state).iterate({
+    from,
+    to,
+    enter({ name, from: a, to: b }) {
+      const bit = bitOf(name)
+      if (bit !== 0) for (let i = Math.max(a, from); i < Math.min(b, to); i++) is[i - from] = /** @type {number} */ (is[i - from]) | bit
+    },
+  })
+  for (const p of piecesOf(state, from, to)) {
+    if (p.a < 0 || p.name === 'Link') continue
+    mark.fill(1, Math.max(0, p.from - from), Math.max(0, p.a - from)).fill(1, Math.max(0, p.b - from), Math.max(0, p.to - from))
+  }
+  const text = state.sliceDoc(from, to)
+  return [...is.keys()].filter((i) => mark[i] === 0 && /\S/.test(text.charAt(i)))
+    .map((i) => ({ sign: text.charAt(i), at: from + i, is: /** @type {number} */ (is[i]) }))
 }
 
 /**
- * `takeOff`, and of the whole pieces where a part of one cannot go: `***b**ot**h***` is not what it looks like.
- * @param {State} state @param {Part[]} parts @param {Kind} kind
+ * Whether these changes do what was asked: every letter is there, those of `parts` have the look, or have it no more, and nothing else of
+ * any of them is another one. When the parser has no time, they do.
+ * @param {State} state @param {Part[]} parts @param {Change[]} changes @param {Kind} kind @param {boolean} on
+ */
+function does(state, parts, changes, kind, on) {
+  const lines = linesOf(state, parts)
+  const then = state.update({ changes, filter: false })
+  const to = then.changes.mapPos(lines.to, 1)
+  const next = parsedTo(then.state, Math.min(then.newDoc.length, to + 1))
+  if (next === null) return true
+  const bit = bitOf(KINDS[kind].node)
+  const asked = new Uint8Array(lines.to - lines.from)
+  for (const p of parts) asked.fill(1, p.from - lines.from, p.to - lines.from)
+  const all = lettersOf(state, lines)
+  let was = all
+  // In code all marks but its own are letters.
+  if (kind === 'code' && on) {
+    const own = new Uint8Array(asked.length)
+    for (const p of piecesOf(state, lines.from, lines.to)) {
+      if (p.name === 'InlineCode') own.fill(1, p.from - lines.from, p.a - lines.from).fill(1, p.b - lines.from, p.to - lines.from)
+    }
+    const known = new Map(all.map((l) => [l.at, l.is]))
+    was = all.filter((l) => asked[l.at - lines.from] === 0)
+    for (const part of parts) {
+      const signs = [...state.sliceDoc(part.from, part.to).split('').entries()].map(([i, sign]) => ({ at: part.from + i, sign }))
+        .filter(({ at, sign }) => /\S/.test(sign) && own[at - lines.from] === 0)
+      const is = signs.reduce((both, l) => both & (known.get(l.at) ?? -1), -1)
+      for (const sign of signs) was.push({ ...sign, is })
+    }
+    was.sort((x, y) => x.at - y.at)
+  }
+  const now = lettersOf(next, { from: lines.from, to })
+  return now.length === was.length && was.every(({ sign, at, is }, i) => {
+    const wants = asked[at - lines.from] === 0 ? is : on ? is | bit : is & ~bit
+    return now[i]?.sign === sign && now[i]?.is === wants
+  })
+}
+
+/**
+ * `takeOff`, and of the whole pieces where a part of one cannot go: `***b**ot**h***` is not what it looks like. What is taken out of code
+ * is read anew, whatever it is then.
+ * @param {State} state @param {Part[]} parts @param {Kind} kind @returns {Change[]}
  */
 function without(state, parts, kind) {
-  const changes = takeOff(state, parts, kind)
-  if (reads(state, parts, changes)) return changes
   const { node } = KINDS[kind]
+  // Of a link that has a part in it the whole.
+  const holes = parts.map((s) => piecesOf(state, s.from, s.to).filter((n) => n.name === 'Link' && n.from <= s.from && n.to >= s.to)
+    .reduce((h, n) => ({ from: Math.min(h.from, n.from), to: Math.max(h.to, n.to) }), s))
+  const changes = takeOff(state, holes, kind)
+  if (kind === 'code' || does(state, holes, changes, kind, false)) return changes
   const pieces = parts.flatMap((s) => piecesOf(state, s.from, s.to).filter((p) => p.name === node && p.from < s.to && p.to > s.from))
-  return takeOff(state, pieces, kind)
+  const all = takeOff(state, pieces, kind)
+  return does(state, pieces, all, kind, false) ? all : []
 }
 
+/** The other mark for the same look: beside a loose `*` only a `_` is one. @type {Record<string, string>} */
+const OTHER = { '**': '__', '*': '_', _: '*' }
+
+/** Up to the next spaces. @param {State} state @param {Part} part @param {string} node @returns {Part} */
+function widened(state, part, node) {
+  const prose = proseOf(state, state.doc.lineAt(part.from)).find((p) => part.from >= p.from && part.to <= p.to) ?? part
+  let { from, to } = part
+  while (from > prose.from && /\S/.test(state.sliceDoc(from - 1, from))) from--
+  while (to < prose.to && /\S/.test(state.sliceDoc(to, to + 1))) to++
+  return wholly(piecesOf(state, from, to), { from, to }, node)
+}
+
+/** How long a key looks for the lines that cannot have a look, in milliseconds. */
+const LOOK_MS = 500
+
 /**
- * `putOn`, and around all up to the next spaces where marks would be only signs: `a**(b)**c`.
- * @param {State} state @param {Part[]} parts @param {Kind} kind @param {string} mark
+ * `putOn` in a way that the parser reads so: with the other mark where this one would be only a sign, and around all up to the next spaces
+ * where both would (`a**(b)**c`). A line that no marks can do it for stays as it is.
+ * @param {State} state @param {Part[]} parts @param {Kind} kind @param {number} [end] @returns {{ changes: Change[], parts: Part[] }}
  */
-function withMarks(state, parts, kind, mark) {
-  const changes = putOn(state, parts, kind, mark)
-  if (reads(state, parts, changes)) return changes
-  const wide = parts.map((part) => {
-    const line = state.doc.lineAt(part.from)
-    const prose = proseOf(state, line).find((p) => part.from >= p.from && part.to <= p.to) ?? part
-    let { from, to } = part
-    while (from > prose.from && /\S/.test(state.sliceDoc(from - 1, from))) from--
-    while (to < prose.to && /\S/.test(state.sliceDoc(to, to + 1))) to++
-    return wholly(piecesOf(state, from, to), { from, to }, KINDS[kind].node)
-  })
-  const wider = putOn(state, wide, kind, mark)
-  return reads(state, wide, wider) ? wider : changes
+function withMarks(state, parts, kind, end = performance.now() + LOOK_MS) {
+  const { mark, node } = KINDS[kind]
+  const wide = parts.map((p) => widened(state, p, node))
+  for (const where of [parts, wide]) {
+    for (const sign of [mark, OTHER[mark]]) {
+      if (sign === undefined) continue
+      const changes = putOn(state, where, kind, sign)
+      if (does(state, where, changes, kind, true)) return { changes, parts: where }
+    }
+  }
+  const none = { changes: [], parts: [] }
+  if (parts.length === 1 || performance.now() > end) return none
+  const half = parts.length >> 1
+  const [one, two] = [withMarks(state, parts.slice(0, half), kind, end), withMarks(state, parts.slice(half), kind, end)]
+  if (one.changes.length === 0 || two.changes.length === 0) return one.changes.length > 0 ? one : two
+  const both = { changes: [...one.changes, ...two.changes], parts: [...one.parts, ...two.parts] }
+  const apart = Math.max(...one.changes.map((c) => c.to)) < Math.min(...two.changes.map((c) => c.from))
+  return apart && does(state, both.parts, both.changes, kind, true) ? both : none
 }
 
 /** The same words stay selected. @param {State} state @param {Change[]} changes @returns {Done} */
@@ -386,10 +500,10 @@ function atCaret(state, kind) {
   const p = pieces.find((x) => x.name === node)
   if (p !== undefined) {
     const to = pos === p.to ? p.b : pos >= p.b ? p.to : pos === p.from ? p.a : pos <= p.a ? p.from : null
-    return to === null ? done(state, takeOff(state, [{ from: p.a, to: p.b }], kind)) : { changes: [], selection: at(to) }
+    return to === null ? done(state, without(state, [{ from: p.a, to: p.b }], kind)) : { changes: [], selection: at(to) }
   }
   const word = wordAt(state, pos, prose)
-  if (word !== null) return done(state, putOn(state, [wholly(pieces, word, node)], kind, mark))
+  if (word !== null) return done(state, withMarks(state, [wholly(pieces, word, node)], kind).changes)
   // Among the characters of an address or of a mark nothing can begin.
   if (pieces.some((x) => pos > x.from && pos < x.to && (x.name === 'InlineCode' || pos < x.a || pos > x.b))) return null
   return fresh(pos, kind)
@@ -409,17 +523,64 @@ const chosenWords = (state) => state.selection.ranges.flatMap((r) => (r.empty ? 
   .filter(({ part, pieces }) => isIn(state, pieces, part, '') !== null)
 
 /**
- * What is selected gets this look, or loses it when all of it has it already. Null where there is nothing to format.
- * @param {State} state @param {Kind} kind @param {string} [mark] another one for the same: `_`
- * @returns {Done | null}
+ * What is selected gets this look, or loses it when all of it that can have it has it already. Null where there is nothing to format, and
+ * no changes where no marks can do it.
+ * @param {State} state @param {Kind} kind @returns {Done | null}
  */
-export function format(state, kind, mark = KINDS[kind].mark) {
-  if (state.selection.ranges.every((r) => r.empty)) return atCaret(state, kind)
+export function format(state, kind) {
+  const { ranges, main } = state.selection
+  if (ranges.every((r) => r.empty)) return atCaret(state, kind)
   const { node } = KINDS[kind]
   const parts = chosenWords(state).map(({ part, pieces }) => wholly(pieces, part, node))
   if (parts.length === 0) return null
-  const on = parts.every((w) => isIn(state, piecesOf(state, w.from, w.to), w, node) === true)
-  return on ? done(state, without(state, parts, kind)) : inside(state, done(state, withMarks(state, parts, kind, mark)), node)
+  const on = parts.filter((w) => isIn(state, piecesOf(state, w.from, w.to), w, node) === true)
+  if (on.length < parts.length) {
+    const { changes, parts: got } = withMarks(state, parts, kind)
+    if (changes.length > 0) {
+      const what = inside(state, done(state, changes), node)
+      const more = got.filter((g) => g.from < main.from || g.to > main.to)
+      if (more.length === 0 || ranges.length > 1) return what
+      // Where more than was selected got the look, that is selected: the same press takes it off again.
+      const set = state.changes(changes)
+      const now = what.selection.main
+      const from = Math.min(now.from, ...more.map((p) => set.mapPos(p.from, 1)))
+      const to = Math.max(now.to, ...more.map((p) => set.mapPos(p.to, -1)))
+      return { changes, selection: main.anchor < main.head ? at(from, to) : at(to, from) }
+    }
+  }
+  return done(state, on.length === 0 ? [] : without(state, on, kind))
+}
+
+/** What each mark that is typed makes of the words. @type {Record<string, Kind>} */
+const TYPED = { '*': 'italic', _: 'italic', '`': 'code' }
+
+/**
+ * A mark that is typed goes around what is selected, and nothing that is there goes away: a second `*` makes `**` of the first. Null when
+ * it is no mark, or there are no words to go around.
+ * @param {State} state @param {string} sign @returns {Done | null}
+ */
+export function wrapped(state, sign) {
+  const kind = TYPED[sign]
+  if (kind === undefined) return null
+  const words = chosenWords(state)
+  const parts = words.map(({ part, pieces }) => wholly(pieces, part, ''))
+  if (parts.length === 0) return null
+  const around = (/** @type {(part: Part) => [string, string]} */ marks) => parts.flatMap((part) => {
+    const [open, close] = marks(part)
+    return [{ from: part.from, to: part.from, insert: open }, { from: part.to, to: part.to, insert: close }]
+  })
+  const plain = around(({ from, to }) => {
+    // Beside one that was typed before, it makes one mark with it.
+    const more = from > 0 && state.sliceDoc(from - 1, from) === sign && state.sliceDoc(to, to + 1) === sign
+    const mark = more ? sign : fitting(state, sign, from, to)
+    return [mark, mark]
+  })
+  const has = parts.some((w) => isIn(state, piecesOf(state, w.from, w.to), w, KINDS[kind].node) !== false)
+  const second = OTHER[sign] ?? sign
+  const other = around(({ from, to }) => (kind === 'code' ? fences(state.sliceDoc(from, to)) : [second, second]))
+  // The person wrote this sign: another one comes only where it does what this one does not.
+  const better = !has && !does(state, parts, plain, kind, true) && does(state, parts, other, kind, true)
+  return done(state, better ? other : plain)
 }
 
 /**
@@ -428,19 +589,15 @@ export function format(state, kind, mark = KINDS[kind].mark) {
  */
 function inside(state, what, node) {
   const { changes, selection: { main, ranges } } = what
-  if (ranges.length > 1) return what
-  const text = state.changes(changes).apply(state.doc)
-  const run = node === 'InlineCode' ? /^`+ ?/ : /^[*_~]+/
-  const back = node === 'InlineCode' ? / ?`+$/ : /[*_~]+$/
-  const line = text.lineAt(main.from)
-  if (main.to > line.to) return what
-  const [a, b] = [main.from - line.from, main.to - line.from]
-  const open = run.exec(line.text.slice(a, b))?.[0].length ?? 0
-  const close = back.exec(line.text.slice(a, b))?.[0].length ?? 0
-  const [before, after] = [back.test(line.text.slice(0, a)), run.test(line.text.slice(b))]
-  const from = main.from + (open > 0 && close === 0 && after ? open : 0)
-  const to = main.to - (close > 0 && open === 0 && before ? close : 0)
-  if (from >= to) return what
+  const then = state.update({ changes, filter: false }).state
+  const next = ranges.length > 1 || main.to > then.doc.lineAt(main.from).to ? null : parsedTo(then, main.to)
+  if (next === null) return what
+  let { from, to } = main
+  for (const p of piecesOf(next, from, to)) {
+    if (p.name !== node) continue
+    if (from >= p.from && from < p.a && to <= p.b) from = Math.min(p.a, to)
+    if (to > p.b && to <= p.to && from >= p.a) to = Math.max(p.b, from)
+  }
   return { changes, selection: main.anchor < main.head ? at(from, to) : at(to, from) }
 }
 
@@ -520,37 +677,51 @@ const PARSE_MS = 200
 /** The cell of a table that is typed in: changes go through its own editor. @typedef {{ ed: View, from: number, to: number }} Into */
 
 /**
- * A look for what is selected, in the text or in the open cell of a table, or a link. One step to undo.
- * @param {View} view the document's @param {Kind | 'link'} kind @param {Into | null | undefined} cell @param {string} [mark]
- * @returns {boolean} whether it did something
+ * Changes of the document, by the editor that has the keys. One step to undo.
+ * @param {View} view @param {Into | null | undefined} cell @param {Done} what @param {any[]} annotations
  */
-export function press(view, kind, cell, mark) {
-  if (!canType(view.state)) return false
-  forceParsing(view, view.state.selection.main.to, PARSE_MS)
-  const { state } = view
-  const how = { userEvent: 'input.format', scrollIntoView: true }
-  const annotations = [isolateHistory.of('full'), formatted.of(kind)]
-  const last = state.field(lastFormat)
-  if (last?.kind === kind) {
-    view.dispatch({ changes: last.back, selection: last.was, annotations, ...how })
-    return true
-  }
-  // An empty cell may not be in the text yet.
-  const what = cell && cell.from === cell.to ? fresh(cell.from, kind) : kind === 'link' ? link(state) : format(state, kind, mark)
-  if (what === null) return false
-  const { changes, selection } = what
-  const notes = changes.length > 0 ? annotations : []
-  if (!cell) {
-    view.dispatch({ changes, selection, annotations: notes, ...how })
-    return true
-  }
+function send(view, cell, { changes, selection }, annotations) {
+  const how = { userEvent: 'input.format', scrollIntoView: true, annotations: changes.length > 0 ? annotations : [] }
+  if (!cell) return view.dispatch({ changes, selection, ...how })
   const { ed, from, to } = cell
-  if (changes.some((c) => c.from < from || c.to > to)) return false
+  if (changes.some((c) => c.from < from || c.to > to)) return
   ed.dispatch({
     changes: changes.map((c) => ({ ...c, from: c.from - from, to: c.to - from })),
     selection: { anchor: selection.main.anchor - from, head: selection.main.head - from },
-    annotations: notes,
     ...how,
   })
+}
+
+/**
+ * A look for what is selected, in the text or in the open cell of a table, or a link.
+ * @param {View} view the document's @param {Kind | 'link'} kind @param {Into | null | undefined} cell
+ * @returns {boolean} whether there was something that it is for
+ */
+export function press(view, kind, cell) {
+  if (!canType(view.state)) return false
+  forceParsing(view, view.state.selection.main.to, PARSE_MS)
+  const { state } = view
+  const annotations = [isolateHistory.of('full'), formatted.of(kind)]
+  const last = state.field(lastFormat)
+  if (last?.kind === kind) {
+    view.dispatch({ changes: last.back, selection: last.was, annotations, userEvent: 'input.format', scrollIntoView: true })
+    return true
+  }
+  // An empty cell may not be in the text yet.
+  const what = cell && cell.from === cell.to ? fresh(cell.from, kind) : kind === 'link' ? link(state) : format(state, kind)
+  if (what === null) return false
+  send(view, cell, what, annotations)
   return true
+}
+
+/**
+ * A sign that is typed over what is selected, if it is a mark.
+ * @param {View} view @param {string} sign @param {Into | null | undefined} cell
+ */
+export function wrap(view, sign, cell) {
+  if (!canType(view.state)) return false
+  forceParsing(view, view.state.selection.main.to, PARSE_MS)
+  const what = wrapped(view.state, sign)
+  if (what !== null) send(view, cell, what, [isolateHistory.of('full')])
+  return what !== null
 }

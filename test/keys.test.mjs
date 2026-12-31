@@ -4,7 +4,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import * as sdk from '/sdk/1/editor.js'
 import { stateOf } from '../testkit/node.mjs'
-import { lastFormat, looksOf, press } from '../view/format.js'
+import { lastFormat, looksOf, press, wrap } from '../view/format.js'
 import { adding, named, THINGS } from '../view/insert.js'
 import { endItem, moveItems } from '../view/lists.js'
 import { parsedTo } from '../view/tables/edits.js'
@@ -32,7 +32,7 @@ const viewOf = (state) => ({
 })
 const pressed = async (marked, ...kinds) => {
   const view = viewOf(await stateAt(marked))
-  for (const kind of kinds) press(view, ...[kind].flat().toSpliced(1, 0, null))
+  for (const kind of kinds) press(view, kind, null)
   return shown(view.state)
 }
 const same = async (kind, pairs) => {
@@ -70,9 +70,10 @@ test('what is formatted in part becomes one piece', async () => {
     ['**a** «b»', '**a «b»**'],
     ['a «b **c» d** e', 'a **«b c» d** e'],
     ['«a [b](c)» d', '**«a [b](c)»** d'],
-    ['a [b «c](d) e»', 'a **[b «c](d) e»**'],
+    // More than was selected gets it, and is selected then: the same press takes it off.
+    ['a [b «c](d) e»', 'a **«[b c](d) e»**'],
     // Marks right between a letter and a bracket would be only signs.
-    ['a f«(b)»c d', 'a **f«(b)»c** d'],
+    ['a f«(b)»c d', 'a **«f(b)c»** d'],
   ])
 })
 
@@ -115,9 +116,66 @@ test('a link, with its address to be written', async () => {
   assert.equal(await pressed('a «word» b', 'link', 'link'), 'a «word» b')
 })
 
-test('an `_` that is typed is one, but in a word it marks nothing', async () => {
-  assert.equal(await pressed('a «b» c', ['italic', '_']), 'a _«b»_ c')
-  assert.equal(await pressed('a«b»c', ['italic', '_']), 'a*«b»*c')
+test('a mark that is typed goes around, and takes nothing away', async () => {
+  const typed = async (marked, signs) => {
+    const view = viewOf(await stateAt(marked))
+    for (const sign of signs) assert.ok(wrap(view, sign, null))
+    return shown(view.state)
+  }
+  assert.equal(await typed('a «word» b', '*'), 'a *«word»* b')
+  assert.equal(await typed('a «word» b', '**'), 'a **«word»** b')
+  assert.equal(await typed('a «word» b', '__'), 'a __«word»__ b')
+  assert.equal(await typed('a «word» b', '``'), 'a ``«word»`` b')
+  assert.equal(await typed('a *«it»* b', '*'), 'a **«it»** b')
+  assert.equal(await typed('*a* «b»', '*'), '*a* *«b»*')
+  assert.equal(await typed('«- a\n- b»', '*'), '«- *a*\n- *b»*')
+  // In a word a `_` marks nothing, and beside a loose `*` another one would not go around all.
+  assert.equal(await typed('a«b»c', '_'), 'a*«b»*c')
+  assert.equal(await typed('call «count(*)» now', '*'), 'call _«count(*)»_ now')
+  assert.equal(await typed('«a`b» c', '`'), '``«a`b»`` c')
+  assert.equal(wrap(viewOf(await stateAt('```\n«code»\n```')), '*', null), false)
+  assert.equal(wrap(viewOf(await stateAt('a «b»')), 'x', null), false)
+})
+
+test('marks that would be only signs, or begin a block, do not come', async () => {
+  await same('struck', [
+    ['«~5 min» left\n\nMore', '«~5 min» left\n\nMore'],
+    ['- «~5» left', '- «~5» left'],
+    ['«~5 min\n\nMore»', '«~5 min\n\n~~More»~~'],
+  ])
+  await same('italic', [
+    ['call «count(*)» now', 'call _«count(*)»_ now'],
+    ['«2*3»', '_«2*3»_'],
+    ['«f(*args)» a', '_«f(*args)»_ a'],
+  ])
+  // Some of it can have the look, and has it: the next press takes it off, though the rest never got it.
+  const view = viewOf(await stateAt('«~5 min\n\nMore»'))
+  press(view, 'struck', null)
+  view.state = view.state.update({ selection: { anchor: 0 } }).state.update({ selection: { anchor: 0, head: view.state.doc.length } }).state
+  press(view, 'struck', null)
+  assert.equal(view.state.doc.toString(), '~5 min\n\nMore')
+})
+
+test('an item or a heading that has no words yet begins with a look', async () => {
+  for (const [kind, out] of [['bold', '**^**'], ['italic', '*^*'], ['link', '[words](«address»)']]) {
+    for (const begun of ['- ', '* ', '> - ', '# ', '1. ', '- [ ] ', '- a\n- ', '- a\n  - ']) {
+      assert.equal(await pressed(`${begun}^`, kind), begun + out)
+    }
+  }
+  assert.equal(await pressed('- ^', 'bold', 'bold'), '- ^')
+  for (const none of ['---^', '* * * ^', '-^', '#^']) assert.equal(await pressed(none, 'bold'), none)
+})
+
+test('a long table is read once, and not for each of its rows', async () => {
+  const state = await stateOf(`| a | b |\n|---|---|\n${'| some words | more |\n'.repeat(3000)}`)
+  const all = state.update({ selection: { anchor: 0, head: state.doc.length } }).state
+  const start = performance.now()
+  assert.ok(looksOf(all))
+  const view = viewOf(state.update({ effects: sdk.state.StateEffect.appendConfig.of(lastFormat), selection: all.selection }).state)
+  press(view, 'code', null)
+  assert.ok(view.state.doc.toString().endsWith('| `some words` | `more` |\n'))
+  // Once for each row it takes seconds on any computer.
+  assert.ok(performance.now() - start < 3000)
 })
 
 // ── Any text ──
@@ -136,22 +194,6 @@ const PIECES = ['one', 'two', ' ', ' ', ' ', ' ', '**bold**', '*it*', '_un_', '~
   '\n', '\n\n', '\n- ', '\n> ', '\n1. ', '\n# ', '\n- [ ] ', '\n| a | **b** |\n|---|---|\n| `c` | d e |\n\n', '\n```\nx\n```\n']
 const anyText = (luck) => Array.from({ length: 1 + luck.next(9) }, () => luck.one(PIECES)).join('')
 
-/** What one reads: all but the marks. */
-const readable = (state) => {
-  const text = state.doc.toString()
-  let out = ''
-  let at = 0
-  syntaxTree(state).iterate({
-    enter({ name, from, to }) {
-      if (!/^(?:EmphasisMark|StrikethroughMark|CodeMark)$/.test(name)) return
-      out += text.slice(at, from)
-      at = to
-    },
-  })
-  // A space beside a backtick is a part of the marks.
-  return (out + text.slice(at)).replace(/\s+/g, '')
-}
-
 test('any text, anything selected: the same press again gives back every byte, and what is selected', async () => {
   for (let seed = 1; seed <= 3000; seed++) {
     const luck = chance(seed * 7919)
@@ -169,30 +211,62 @@ test('any text, anything selected: the same press again gives back every byte, a
   }
 })
 
-test('any text without loose marks: the words stay, and the look comes or goes', async () => {
-  let count = 0
-  const pieces = PIECES.filter((p) => !/^(?:\*+|\\\*|&amp;|\(|\))$/.test(p))
-  for (let seed = 1; seed <= 3000; seed++) {
+/** Each letter that one reads, and what it is in. */
+const LOOKS = { bold: 'StrongEmphasis', italic: 'Emphasis', struck: 'Strikethrough' }
+const letters = (state) => {
+  const text = state.doc.toString()
+  const all = Array.from(text, (sign, at) => ({ sign, at, in: new Set() }))
+  const marks = new Set()
+  syntaxTree(state).iterate({
+    enter({ name, from, to }) {
+      if (/^(?:EmphasisMark|StrikethroughMark)$/.test(name)) for (let i = from; i < to; i++) marks.add(i)
+      if (/^(?:Paragraph|Document|Escape|EmphasisMark|StrikethroughMark|TableCell)$/.test(name)) return
+      for (let i = from; i < to; i++) all[i]?.in.add(name)
+    },
+  })
+  return all.filter((l) => !marks.has(l.at) && /\S/.test(l.sign))
+}
+const seen = (all) => all.map((l) => `${l.sign} ${[...l.in].toSorted()}`).join('\n')
+
+test('any text, loose marks too: the letters stay, those that are selected get the look and no others, and lose it again', async () => {
+  let [count, none, back] = [0, 0, 0]
+  for (let seed = 1; seed <= 6000; seed++) {
     const luck = chance(seed * 104_729)
-    // With spaces between them no two pieces make a third one.
-    const text = Array.from({ length: 1 + luck.next(7) }, () => luck.one(pieces)).join(' ')
+    const pieces = [...PIECES, '~', '~5', 'f(*a)', '2*3', '_']
+    const text = Array.from({ length: 1 + luck.next(8) }, () => luck.one(pieces)).join(luck.one(['', ' ']))
     const state = (await stateOf(text, [lastFormat])).update({
       selection: EditorSelection.single(luck.next(text.length + 1), luck.next(text.length + 1)),
     }).state
-    const was = state.selection.main.empty ? null : looksOf(state)
-    if (was === null) continue
-    for (const kind of ['bold', 'italic', 'struck']) {
+    const { from, to, empty } = state.selection.main
+    if (empty) continue
+    for (const [kind, node] of Object.entries(LOOKS)) {
       const view = viewOf(state)
-      press(view, kind, null)
+      const was = letters(state)
+      if (!press(view, kind, null)) continue
       const said = `${seed} ${kind}\n${shown(state)}\n=>\n${shown(view.state)}`
-      assert.equal(readable(view.state), readable(state), said)
-      const now = looksOf(view.state)
-      assert.ok(now, said)
-      assert.equal(now.on.has(kind), !was.on.has(kind), said)
+      if (view.state.doc.eq(state.doc)) {
+        none++
+        continue
+      }
       count++
+      const now = letters(view.state)
+      assert.equal(now.map((l) => l.sign).join(''), was.map((l) => l.sign).join(''), said)
+      // Nothing but this look is another one.
+      const rest = (all) => seen(all.map((l) => ({ ...l, in: new Set([...l.in].filter((n) => n !== node)) })))
+      assert.equal(rest(now), rest(was), said)
+      const mine = was.map((l, i) => ({ had: l.in.has(node), has: now[i].in.has(node), on: l.at >= from && l.at < to }))
+      const gets = mine.some((l) => !l.had && l.has)
+      assert.ok(!gets || !mine.some((l) => l.had && !l.has), said)
+      if (!gets || mine.some((l) => l.had || (l.on && !l.has))) continue
+      back++
+      // All of it was without the look, so without it the text is the one it was.
+      view.state = view.state.update({ selection: { anchor: 0 } }).state.update({ selection: view.state.selection }).state
+      press(view, kind, null)
+      assert.equal(view.state.doc.toString(), text, said)
     }
   }
-  assert.ok(count > 3000)
+  assert.ok(count > 4000 && back > 3000, `${count} ${back}`)
+  assert.ok(none < count / 20, `${none} of ${count} could not be done`)
 })
 
 // ── Lists ──
@@ -243,6 +317,134 @@ test('and Shift+Tab out again', async () => {
     ['- one\n  - t^wo\n    - three', '- one\n- t^wo\n  - three'],
     ['- o^ne', '- o^ne'],
   ])
+})
+
+const [INTO, OUT] = [(s) => moveItems(s, false), (s) => moveItems(s, true)]
+
+test('a list that is indented by more than its marks need', async () => {
+  await list(INTO, [
+    ['- a\n    - b\n- c^', '- a\n    - b\n    - c^'],
+    ['- a\n    - b\n    - c^', '- a\n    - b\n      - c^'],
+    ['  1. a\n  2. b^\n  3. c', '  1. a\n     1. b^\n  2. c'],
+    ['1. a\n    1. b\n    2. c^\n    3. d', '1. a\n    1. b\n       1. c^\n    2. d'],
+  ])
+  await list(OUT, [
+    ['- a\n    - b^', '- a\n- b^'],
+    ['- a\n   - b^', '- a\n- b^'],
+    ['1. a\n    - b^', '1. a\n2. b^'],
+    ['- a\n    - b\n        - c^\n    - d', '- a\n    - b\n    - c^\n    - d'],
+  ])
+  await list(endItem, [
+    ['- a\n    - ^', '- a\n- ^'],
+    ['  - a\n  - ^', '  - a\n\n^'],
+    ['1. a\n    1. ^', '1. a\n2. ^'],
+  ])
+})
+
+test('numbers go on where they did, and the person\'s own stay', async () => {
+  await list(INTO, [
+    ['1. a\n2. b^\n4. c\n7. d', '1. a\n   1. b^\n4. c\n7. d'],
+    ['1. a\n2. b^\n3. c\n7. d\n8. e', '1. a\n   1. b^\n2. c\n7. d\n8. e'],
+  ])
+  await list(OUT, [
+    ['1. a\n   - b^\n5. z\n9. y', '1. a\n2. b^\n5. z\n9. y'],
+    ['1. a\n   - b^\n2. z\n9. y', '1. a\n2. b^\n3. z\n9. y'],
+    ['1. a\n   - b^\n1. z\n1. y', '1. a\n1. b^\n1. z\n1. y'],
+    // A number that gets longer takes along what is below it.
+    ['8. a\n   - b^\n9. c\n   - in c', '8. a\n9. b^\n10. c\n    - in c'],
+  ])
+})
+
+test('what comes after an item that goes out is in it then', async () => {
+  await list(OUT, [
+    ['9. a\n   - b^\n   - c', '9. a\n10. b^\n    - c'],
+    ['9. a\n   - b^\n     words\n   - c\n     - d', '9. a\n10. b^\n    words\n    - c\n      - d'],
+    ['- a\n  - b^\n  - c', '- a\n- b^\n  - c'],
+    ['- a\n  1. b\n  2. c^\n  3. d\n  4. e', '- a\n  1. b\n- c^\n  1. d\n  2. e'],
+    ['- a\n  - b^\n    - x\n  - c', '- a\n- b^\n  - x\n  - c'],
+  ])
+})
+
+/** Each item's words, and how many it is in. */
+const outline = (state) => {
+  const all = []
+  syntaxTree(state).iterate({
+    enter(n) {
+      if (n.name !== 'ListItem') return
+      let depth = 0
+      for (let up = n.node.parent; up !== null; up = up.parent) if (up.name === 'ListItem') depth++
+      all.push({ word: /w\d+/.exec(state.sliceDoc(n.from, n.to))?.[0], depth })
+    },
+  })
+  return all
+}
+
+test('any list: an item goes one level with all that is in it, and no other one goes anywhere', async () => {
+  for (let seed = 1; seed <= 4000; seed++) {
+    const luck = chance(seed * 7919)
+    const quote = luck.one(['', '', '> '])
+    const lines = []
+    // A list below words begins with 1, or it is words too.
+    /** The column of the marks at each level, of its words, and what its list is. */
+    const levels = []
+    let column = luck.one([0, 0, 0, 2])
+    for (let n = 0; n < 2 + luck.next(9); n++) {
+      const depth = luck.next(Math.min(levels.length, 3) + 1)
+      levels.length = Math.min(levels.length, depth + 1)
+      if (levels[depth] === undefined) {
+        if (depth > 0) column = levels[depth - 1].words + luck.next(4 - (levels[depth - 1].words - levels[depth - 1].column) % 3)
+        const number = depth > 0 ? 1 : luck.one([1, 1, 8, 9, 98])
+        levels[depth] = { column, sign: luck.one(['-', '*', '.', '.']), number, step: luck.one([1, 1, 1, 0, 3]) }
+      }
+      const at = levels[depth]
+      const mark = at.sign === '.' ? `${at.number}.` : at.sign
+      at.number += at.step
+      at.words = at.column + mark.length + 1
+      lines.push(`${quote}${' '.repeat(at.column)}${mark} w${n}`)
+      if (luck.next(5) === 0) lines.push(`${quote}${' '.repeat(at.words)}more`)
+    }
+    const text = lines.join('\n')
+    const from = luck.next(text.length + 1)
+    const head = luck.next(2) === 0 ? from : luck.next(text.length + 1)
+    const state = (await stateOf(text)).update({ selection: { anchor: from, head } }).state
+    const out = luck.next(2) === 0
+    const was = outline(state)
+    const { main } = state.selection
+    const last = state.doc.lineAt(main.to)
+    const chosen = was.filter(({ word }) => {
+      const line = state.doc.lineAt(text.search(new RegExp(`${word}\\b`)))
+      return line.to >= main.from && line.from <= main.to && (main.empty || line.number !== last.number || last.from !== main.to)
+    }).map((x) => x.word)
+    // The model: only depths change.
+    const want = was.map((x) => ({ ...x }))
+    for (let i = 0; i < want.length; i++) {
+      if (!chosen.includes(want[i].word)) continue
+      const own = was[i].depth
+      let end = i + 1
+      while (end < want.length && was[end].depth > own) end++
+      const now = want[i].depth
+      const above = want.slice(0, i).findLast((x) => x.depth <= now)
+      if (out ? now > 0 : above?.depth === now) for (let k = i; k < end; k++) want[k].depth += out ? -1 : 1
+      i = end - 1
+    }
+    const done = moveItems(state, out)
+    assert.equal(done === null, chosen.length === 0, `${seed}\n${shown(state)}`)
+    if (done === null) continue
+    const next = parsedTo(state.update(done).state, done.changes.newLength)
+    const said = `${seed} ${out ? 'out' : 'in'}\n${shown(state)}\n=>\n${shown(next)}`
+    assert.deepEqual(outline(next), want, said)
+    const words = (t) => t.replace(/^[\s>]*(?:[-*]|\d+\.)?[ ]*/gm, '')
+    assert.equal(words(next.doc.toString()), words(text), said)
+  }
+})
+
+test('a long list goes at once, and not item by item', async () => {
+  const state = await stateOf(`- first\n${'- words\n'.repeat(5000)}`)
+  const start = performance.now()
+  const done = moveItems(state.update({ selection: { anchor: 0, head: state.doc.length } }).state, false)
+  // Item by item it took a minute.
+  assert.ok(performance.now() - start < 3000)
+  assert.equal(done.changes.newLength, state.doc.length + 2 * 5000)
 })
 
 // ── The menu ──

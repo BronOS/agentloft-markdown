@@ -2,7 +2,7 @@
 // They come before the keys of the SDK's language, which does the rest of a list: it goes on with it at Enter, and numbers it.
 
 import * as sdk from '/sdk/1/editor.js'
-import { press } from './format.js'
+import { press, wrap } from './format.js'
 import { endItem, moveItems } from './lists.js'
 import { propertiesEnd } from './live/lines.js'
 import { parsedTo, tableAt, tableFromHeader } from './tables/edits.js'
@@ -37,16 +37,13 @@ export function formatKeys(at) {
   ]
 }
 
-/** @type {Record<string, Kind>} */
-const TYPED = { '*': 'italic', _: 'italic', '`': 'code' }
 /** A mark that is typed over what is selected goes around it. @param {(ed: View) => At} at */
 export const wraps = (at) => EditorView.inputHandler.of((ed, from, to, text) => {
-  const kind = TYPED[text]
   const { main } = ed.state.selection
   // What an input method writes is its own.
-  if (kind === undefined || main.empty || from !== main.from || to !== main.to || ed.composing) return false
+  if (main.empty || from !== main.from || to !== main.to || ed.composing) return false
   const { view, cell } = at(ed)
-  return press(view, kind, cell, text === '_' ? text : undefined)
+  return wrap(view, text, cell)
 })
 
 /** Enter at the end of a header row makes the table, and one types on in its first cell. @param {View} view */

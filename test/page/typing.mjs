@@ -204,6 +204,18 @@ test('lists: Enter goes on, Enter on an empty item ends it, Tab goes in and out'
 
 // ── Looks ──
 
+test('a list that is indented by four spaces goes in and out and ends like any other', async ({ doc }) => {
+  await doc.open('- one\n    - two\n- three\n')
+  await doc.at('three', { after: true })
+  await doc.press('Tab')
+  await is(doc, '- one\n    - two\n    - three\n')
+  await doc.press('Shift+Tab')
+  await is(doc, '- one\n    - two\n- three\n')
+  await doc.at('two', { after: true })
+  await doc.press('Enter', 'Enter')
+  await is(doc, '- one\n    - two\n- \n- three\n')
+})
+
 test('⌘B, ⌘I and ⌘K in the text and in a cell, each one step of undo', async ({ doc }) => {
   const text = `Some words here\n\n${TABLE}`
   for (const [key, a, b] of [['Mod+b', '**', '**'], ['Mod+i', '*', '*'], ['Mod+k', '[', '](address)']]) {
@@ -259,6 +271,19 @@ test('`*`, `_` and a backtick go around what is selected, in the text and in a c
     await doc.type(sign)
     await is(doc, text.replace('words', `${out}words${out}`).replace('one', `${out}one${out}`))
   }
+  // Two of them are how one types `**`, each one step of undo.
+  const text = `Some words\n\n${TABLE}`
+  await doc.open(text)
+  await doc.at('words', { select: true })
+  await doc.type('**')
+  await is(doc, text.replace('words', '**words**'))
+  await word(doc, cell(doc, 1, 0), 'one')
+  await doc.type('**')
+  await is(doc, text.replace('words', '**words**').replace('one', '**one**'))
+  await doc.press('Mod+z')
+  await is(doc, text.replace('words', '**words**').replace('one', '*one*'))
+  await doc.press('Mod+z', 'Mod+z')
+  await is(doc, text.replace('words', '*words*'))
   // In code it is only typed.
   await doc.open('```\ncode\n```\n')
   await doc.at('code', { select: true })
@@ -281,6 +306,14 @@ test('agentloft’s key for bold is used where it made bold, and only there', as
   await is(doc, text.replace('one', '**one**'))
   await doc.at('code', { select: true })
   expect(await doc.bold()).toBe(false)
+  // An item that is only begun begins with bold words.
+  await doc.open('- one\n')
+  await doc.at('one', { after: true })
+  await doc.press('Enter')
+  expect(await doc.bold()).toBe(true)
+  await doc.type('two')
+  await is(doc, '- one\n- **two**\n')
+  await doc.open(text.replace('one', '**one**'))
   await doc.at('words', { select: true })
   await doc.press('Mod+f')
   expect(await doc.bold()).toBe(false)

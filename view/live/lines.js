@@ -70,12 +70,16 @@ function lengthOf([all, , gap = '']) {
   return gap.length > 4 ? all.length - gap.length + 1 : all.length
 }
 
+/** Where an item's mark is. The parser counts more spaces before it than its list needs as the item's. @param {Node} item */
+export const markOf = (item) => item.getChild('ListMark')?.from ?? item.from
+
 /** The column where the words of a list's item begin, on each of its lines. @param {State} state @param {Node} item */
 function columnOf(state, item) {
-  const line = state.doc.lineAt(item.from)
-  const mark = LIST.exec(line.text.slice(item.from - line.from))
+  const at = markOf(item)
+  const line = state.doc.lineAt(at)
+  const mark = LIST.exec(line.text.slice(at - line.from))
   const long = mark === null ? 0 : lengthOf(mark)
-  return countColumn(line.text, 4, item.from - line.from + long)
+  return countColumn(line.text, 4, at - line.from + long)
 }
 
 /** What a line is. @param {State} state @param {Line} line @returns {Read} */
@@ -129,7 +133,7 @@ export function readLine(state, line) {
       read.indent += ITEM
       continue
     }
-    at = n.from - line.from
+    at = markOf(n) - line.from
     const mark = LIST.exec(text.slice(at))
     // A `-` alone is not a list yet: the word after it may make it one.
     if (mark === null) {

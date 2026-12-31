@@ -90,6 +90,11 @@ test('what a line is, and how far its words are from the edge', async () => {
   assert.deepEqual(await at('## A'), ['heading', 0, 'A'])
   assert.deepEqual(await at('- a\n  - b\n    1. c', 2), ['text', 48, 'b'])
   assert.deepEqual(await at('- a\n  - b\n    1. c', 3), ['text', 72, 'c'])
+  // Indented by more than the list needs, as many files are.
+  assert.deepEqual(await at('- a\n    - b\n        1. c', 2), ['text', 48, 'b'])
+  assert.deepEqual(await at('- a\n    - b\n        1. c', 3), ['text', 72, 'c'])
+  assert.deepEqual(await at('1. a\n    - [ ] b\n      goes on', 3), ['text', 48, 'goes on'])
+  assert.deepEqual(await at('  1. a\n  2. b', 2), ['text', 24, 'b'])
   assert.deepEqual(await at('- a\n  goes on', 2), ['text', 24, 'goes on'])
   assert.deepEqual(await at('- a\ngoes on', 2), ['text', 24, 'goes on'])
   assert.deepEqual(await at('- a\n\n  later', 3), ['text', 24, 'later'])
