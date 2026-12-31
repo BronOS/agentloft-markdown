@@ -16,11 +16,16 @@ aloft plugin install https://github.com/BronOS/agentloft-markdown v1.0.0
 
 - **Three modes**, with a switch at the top right. **Live**: the document is drawn, and its marks show where the caret is. **Source**: the
   Markdown itself, with line numbers. **Reading**: nothing can be typed, only boxes ticked. A very large file opens in Source and says why.
-- **Drawn:** headings, lists, boxes to click, quotes, notes (`> [!NOTE]`), the properties at the top, code with colours and Copy, links,
-  pictures and tables. A part under a heading folds away, and the outline goes to a heading.
+- **Drawn:** headings, lists, boxes to click, quotes, notes (`> [!NOTE]`), code with colours and Copy, links, pictures and tables. A
+  part under a heading folds away, and the outline goes to a heading.
+- **Properties** (the YAML between two `---` lines at the very top) are rows: a name with the icon of its type, and a field for its value.
+  Text, number, checkbox, date, date and time, link, list and tags; the type is read from how the value is written, and nothing is kept
+  anywhere but in the file. The icon has a menu with the types, and drags the row. "Add property" shows while the pointer or the keys are
+  there. What is more than a field holds (nested values, comments, several lines) is shown as it is written and stays so. Folded once, they
+  are folded in the next file too.
 - **Tables** are edited cell by cell. Drag a row or a column by its handle, or use its menu to insert, move, delete, align or line up.
   `+` adds one. A header row (`| Name | Work |`) and Enter makes a table.
-- **`/` on an empty line** opens a menu: table, lists, headings, code, quote, callout, picture, rule.
+- **`/` on an empty line** opens a menu: properties, table, lists, headings, code, quote, callout, picture, rule.
 - **Pairs:** a bracket, a quote or a backtick that you type closes by itself, or goes around what is selected; three backticks make a
   block of code.
 - **Links** open with a click: a file in agentloft, a web address in its Browser, `#heading` scrolls. A link to a file that is not there
@@ -44,6 +49,10 @@ On another system than a Mac, Ctrl stands for ⌘ and Alt for ⌥.
 | Enter, Shift+Enter in a cell | the cell below; a new line in the cell |
 | ⌥↑, ⌥↓ in a cell | move the row |
 | ⌘/ in a cell | to the table's handles |
+| ⌥↑, ⌥↓ in a property | move it |
+| Enter in a property | the next one; after the last one, a new one |
+| Esc in a property | what was there before; once more: to the text |
+| F2 on a link in the properties | change its address |
 | ⌘Enter | in a cell: to the line below the table (with Shift, above); in Live on a box: tick it |
 | ⌥Enter, ⌘⌥Enter | open the link at the caret; in a split (⌘-click does that too) |
 | ⌘⌥[, ⌘⌥] (elsewhere Ctrl+Shift+[, ]) | fold, unfold |

@@ -18,7 +18,7 @@ in `docs/plans/completed/`. It needs agentloft 0.12.0.
 - `view/live/`: what is drawn in Live and Reading. `draw.js` is the editor's plugin: what is on the screen, where marks show, the mouse
   held, ticking. `lines.js` reads a line (heading, list, box, quote, rule) and hangs its marks beside the words; `marks.js` has the pieces
   inside a line. Hidden marks stay in the page (`md-off`, `md-hang`), so that the words neither move nor part; `edges.js` keeps the caret
-  and what is deleted out of the marks at the edge of a line. `blocks.js` has code, callouts and the properties at the top, `headings.js`
+  and what is deleted out of the marks at the edge of a line. `blocks.js` has code and callouts, `headings.js`
   the document's headings and what is folded, `still.js` keeps the caret's line in place when the parser comes to the text around it.
   `placed.js` knows whether anybody placed the caret yet: until then no marks show at the start of the file.
   `refs.js` finds the address of a link or a picture, also one that stands on a line of its own (`[id]: address`).
@@ -29,6 +29,12 @@ in `docs/plans/completed/`. It needs agentloft 0.12.0.
 - `view/tables/edits.js`: a table read out of the text, and its edits as plain functions: changes out, no page. An outer pipe is added only
   where the row would be no row without it. `test/edits.test.mjs` tries thousands of random tables; after a change there run it once with
   many more (`seed <= 200000`, half a minute).
+- `view/properties/`: the properties at the top, one block in place of their lines. `yaml.js` reads the rows and writes a value, a name or a
+  row, as plain functions: changes out, no page. What it is not sure of is `raw` (shown as it is written, never rewritten) or `broken` (the
+  notice and the text). `state.js` is what the editor knows of them, `part.js` what one sees, with `row.js` (a row), `fields.js` (a field of
+  each type), `choose.js` (the icon's menu), `drag.js`, `new.js` (a row that has no name yet), `broken.js` and `keys.js`. `drawn.js` hangs
+  it into the editor and keeps typing beside it from breaking it, `draft.js` is the `---` that somebody just typed, `say.js` has what is
+  told, and `fold.js` whether they open folded.
 - `view/links.js`: what an address means, `follow.js`: a click or a key opens it, `there.js`: which files on the screen are there,
   `pictures.js`: pictures, loaded and given back.
 - `view/notes.js`: where the person's notes for an agent are (the SDK's editor has them, and marks them in the text). The cells of a table
@@ -45,7 +51,7 @@ in `docs/plans/completed/`. It needs agentloft 0.12.0.
   `saving.js`: pictures that are pasted or dropped, saved by agentloft first and linked then.
 - `view/outline.js`: the outline, a menu of the headings. `menu.js` has the keys of a menu, and the small one beside a word.
 - `view/big.js`: which text opens in Source by itself, since Live would be slow with it. `doc.js` says why above the text, with a button.
-- `backend/main.ts`: nothing to do; a plugin must have one.
+- `backend/main.ts`: remembers for all files whether the person folded the properties, and nothing else.
 - `test/*.test.mjs`: plain functions, in Node (`testkit/node.mjs` lets a module of `view/` that imports the SDK's editor run there, and
   `stateOf` gives a parsed document). `test/page/`: the page by itself. `test/bytes/`: the "no byte changes" run.
 - `testkit/page/`: the bare page. `test.mjs` gives a test `doc` (open a text, type, press, switch the mode, ask what was handed over),
@@ -74,6 +80,14 @@ daemon built.
 - **A block is as high with the caret in it as without.** It is a box out of its lines' own boxes, never a piece in place of them; its
   fences are always there, with room for them in Live and thinner in Reading, and only their characters come and go
   (`test/page/blocks.mjs`).
+- **An act in the properties changes the bytes of its own value, name or row**, and one step takes it back. `test/properties.test.mjs` does
+  random acts on random rows, and each line that the act is not about has to be the same, line end included. A text that YAML would read as
+  another type is written in quotes. The fields' text is never the truth: each is drawn anew from the document after every change, but for
+  the one that is typed in, and what does not fit there (a number that is none) stays out of the file and is told of.
+- The block of the properties is one element for as long as they are there: were it drawn anew, the field would lose the keys. A selection
+  in a field is the document's too, so that undo, find and a note know the place.
+- What the backend remembers never keeps a file from opening: `fold.js` waits a short while for it, only in a file with properties, and what
+  is drawn then stays. The number is measured, and stands there. Only the fold button changes it.
 - A cell's change goes into the document first, and the cell takes it only when the document did: undo, the guard of a text that is only
   read and a change on disk are the document's alone. Which cell is open says the document's selection. The open cell's element is never
   moved on the page while the table changes around it, or Safari loses the caret. Whatever is typed, the table keeps its shape and its
